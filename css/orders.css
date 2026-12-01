@@ -18,7 +18,7 @@ a{color:var(--p500)}
 .lock-logo{width:118px;margin:-80px auto 6px;display:block;background:#fff;border-radius:50%;padding:6px;box-shadow:0 10px 24px rgba(135,21,44,.15)}
 .lock h1{font-size:2rem;line-height:1.05}
 .lock p{color:var(--muted);margin:6px 0 16px;min-height:1.5em}
-.pin-dots{display:flex;justify-content:center;gap:16px;margin-bottom:18px}
+.pin-dots{display:flex;justify-content:center;gap:12px;margin-bottom:18px}
 .pin-dots i{width:18px;height:18px;border-radius:50%;border:2.5px solid var(--p300);transition:background .15s,transform .2s cubic-bezier(.3,1.8,.5,1)}
 .pin-dots i.on{background:var(--p500);border-color:var(--p500);transform:scale(1.15)}
 #lock-form{position:absolute;opacity:0;pointer-events:none;width:1px;height:1px;overflow:hidden}

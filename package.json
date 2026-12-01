@@ -1,0 +1,8 @@
+{
+  "name": "de-patisserie-246",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@vercel/blob": "latest"
+  }
+}

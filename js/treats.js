@@ -327,6 +327,21 @@
     return L.join('\n');
   }
 
+  /* a copy of every order goes straight into Daneisha's order book */
+  function sendToBook(){
+    try {
+      var design = !$('of-design').hidden;
+      var payload = {
+        name: val('of-name'), phone: val('of-phone'), method: mode, date: val('of-date'), time: prettyTime(val('of-time')),
+        parish: mode === 'Delivery' ? choice.parish : '', area: mode === 'Delivery' ? val('of-area') : '',
+        colours: design ? choice.colours.join(', ') : '', message: design ? val('of-message') : '', notes: val('of-notes'),
+        deliveryFee: mode === 'Delivery' ? fee(choice.parish) : '',
+        items: lines.map(function(l){ return { name: byId[l.id].n, menuId: l.id, flavour: l.opt || '', qty: l.q, price: byId[l.id].p }; }),
+        raw: message(), hp: (document.getElementById('of-hp') || {}).value || ''
+      };
+      fetch('/api/order', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).catch(function(){});
+    } catch (e) {}
+  }
   function hideErr(){ $('of-error').hidden = true; }
   form.addEventListener('submit', function(e){
     e.preventDefault();
@@ -342,6 +357,7 @@
       return;
     }
     err.hidden = true;
+    sendToBook();
     var url = 'https://wa.me/' + WA + '?text=' + encodeURIComponent(message());
     var w = window.open(url, '_blank', 'noopener');
     if (!w) location.href = url;

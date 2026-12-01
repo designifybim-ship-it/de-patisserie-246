@@ -29,7 +29,58 @@
              recipes: {}, settings: { firstPay: '+1 (246) 820-9988', deposit: 50, pinHash: '' }, seq: 1 };
   }
   function load(){ try { var d = JSON.parse(localStorage.getItem(KEY)); if (d && d.orders) { var b = blank(); d.settings = Object.assign(b.settings, d.settings || {}); d.ingredients = d.ingredients || b.ingredients; d.recipes = d.recipes || {}; return d; } } catch (e) {} return blank(); }
-  function save(){ try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) { toast('Could not save. Is storage full?'); } }
+  /* ---------- server sync (orders live online so every device sees them) ---------- */
+  var token = (function(){ try { return localStorage.getItem('dp-ob-token') || ''; } catch (e) { return ''; } })();
+  var synced = {}, syncedData = '', pending = false, syncTimer = null, seenKey = 'dp-ob-seen';
+  function api(path, opt){
+    opt = opt || {}; opt.headers = Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {});
+    return fetch('/api/' + path, opt).then(function(r){
+      if (r.status === 401 && path.indexOf('login') !== 0) { logout('Please enter your PIN again'); throw new Error('login'); }
+      return r.json().catch(function(){ return {}; }).then(function(j){ if (!r.ok) { var e = new Error(j.error || 'error'); e.status = r.status; e.body = j; throw e; } return j; });
+    });
+  }
+  function dataPart(){ return { ingredients: db.ingredients, recipes: db.recipes, settings: { firstPay: db.settings.firstPay, deposit: db.settings.deposit }, seq: db.seq, invSeq: db.invSeq || 0 }; }
+  function syncState(t){ var el = document.getElementById('top-sub'); if (el) el.textContent = t; }
+  function save(){
+    try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+    if (!token) return;
+    pending = true; syncState('Saving…'); clearTimeout(syncTimer); syncTimer = setTimeout(sync, 700);
+  }
+  function sync(){
+    if (!token) return;
+    var jobs = [], ids = {};
+    db.orders.forEach(function(o){ ids[o.id] = 1; var j = JSON.stringify(o); if (synced[o.id] !== j) jobs.push(api('book?type=order', { method: 'PUT', body: j }).then(function(){ synced[o.id] = j; })); });
+    Object.keys(synced).forEach(function(id){ if (!ids[id]) jobs.push(api('book?type=order&id=' + id, { method: 'DELETE' }).then(function(){ delete synced[id]; })); });
+    var d = JSON.stringify(dataPart()); if (d !== syncedData) jobs.push(api('book?type=data', { method: 'PUT', body: d }).then(function(){ syncedData = d; }));
+    Promise.all(jobs).then(function(){ pending = false; syncState('All changes saved'); },
+      function(e){ if (e.message === 'login') return; syncState('Offline, will retry'); syncTimer = setTimeout(sync, 15000); });
+  }
+  function pull(first){
+    return api('book').then(function(r){
+      if (pending && !first) return;
+      var server = r.orders || [], byId = {};
+      server.forEach(function(so){ byId[so.id] = so; });
+      if (first && !server.length && !r.data && db.orders.length) { toast('Moving your orders online…'); sync(); go('home'); return; }
+      var seen = {}; try { seen = JSON.parse(localStorage.getItem(seenKey) || '{}'); } catch (e) {}
+      var fresh = [];
+      server.forEach(function(so){
+        var local = db.orders.filter(function(o){ return o.id === so.id; })[0];
+        if (local) { Object.keys(local).forEach(function(k){ if (!(k in so)) delete local[k]; }); Object.assign(local, so); }
+        else { db.orders.push(so); if (so.source === 'website' && !seen[so.id]) fresh.push(so); }
+        synced[so.id] = JSON.stringify(so);
+      });
+      db.orders = db.orders.filter(function(o){ return byId[o.id] || !synced.hasOwnProperty(o.id); });
+      if (r.data) { db.ingredients = r.data.ingredients && r.data.ingredients.length ? r.data.ingredients : db.ingredients; db.recipes = r.data.recipes || {}; db.seq = Math.max(r.data.seq || 1, 1); db.invSeq = r.data.invSeq || 0; Object.assign(db.settings, r.data.settings || {}); syncedData = JSON.stringify(dataPart()); }
+      var renum = false; db.orders.forEach(function(o){ if (!o.no) { o.no = db.seq++; renum = true; } seen[o.id] = 1; });
+      try { localStorage.setItem(seenKey, JSON.stringify(seen)); localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
+      if (renum || !r.data) save(); else syncState('All changes saved');
+      if (fresh.length && !first) toast(fresh.length === 1 ? 'New order from ' + (fresh[0].name || 'the website') + '!' : fresh.length + ' new orders from the website!');
+      var vw = $$('[data-view]').filter(function(x){ return !x.hidden; })[0]; var name = vw && vw.getAttribute('data-view');
+      if (first) go('home'); else if (name === 'home' || name === 'orders' || name === 'invoices') go(name);
+    });
+  }
+  setInterval(function(){ if (token && !document.hidden && !pending && !$('#app').hidden) pull(false).catch(function(){}); }, 30000);
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden && token && !pending && !$('#app').hidden) pull(false).catch(function(){}); });
 
   /* ---------- helpers ---------- */
   function $(s, r){ return (r || document).querySelector(s); }
@@ -131,37 +182,36 @@
   function msgDecline(o){ return 'Hello ' + first(o) + ', thank you so much for thinking of De\' Patisserie. Unfortunately I\'m not able to take this order for ' + niceDate(o.date, true) + ', as my spots are full. I would love to bake for you another time, so please reach out again with a little more notice. Thank you for understanding!'; }
   function msgReady(o){ return 'Hello ' + first(o) + ', your De\' Patisserie order is ready' + (o.method === 'Delivery' ? ' and on its way to you' : ' for pickup') + '! Balance due: ' + money(Math.max(0, balance(o))) + ' BBD. Enjoy every bite!'; }
 
-  /* ---------- lock ---------- */
-  function sha(s){ if (!window.crypto || !crypto.subtle) return Promise.resolve('plain:' + s); return crypto.subtle.digest('SHA-256', new TextEncoder().encode('dp-salt-' + s)).then(function(b){ return Array.prototype.map.call(new Uint8Array(b), function(x){ return x.toString(16).padStart(2, '0'); }).join(''); }); }
-  function unlocked(){ try { return sessionStorage.getItem('dp-ob-open') === '1'; } catch (e) { return false; } }
-  function openApp(){ try { sessionStorage.setItem('dp-ob-open', '1'); } catch (e) {} $('#lock').hidden = true; $('#app').hidden = false; go('home'); }
-  var setting = !db.settings.pinHash, firstPin = '', entry = '', busy = false;
+  /* ---------- lock (server PIN login) ---------- */
+  var entry = '', busy = false, PINLEN = 6;
   function msg(m){ $('#lock-msg').textContent = m; }
   function dots(){ $$('#pin-dots i').forEach(function(d, i){ d.classList.toggle('on', i < entry.length); }); }
   function bad(m){ msg(m); entry = ''; dots(); var c = $('.lock-card'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); }
-  if (setting) msg('Create a 4-number PIN');
+  function openApp(){ $('#lock').hidden = true; $('#app').hidden = false; syncState('Loading…'); pull(true).catch(function(){ syncState('Offline, showing saved copy'); go('home'); }); }
+  function logout(m){ token = ''; try { localStorage.removeItem('dp-ob-token'); } catch (e) {} $('#app').hidden = true; $('#lock').hidden = false; entry = ''; dots(); msg(m || 'Enter your PIN'); }
   function press(k){
     if (busy) return;
     if (k === 'del') { entry = entry.slice(0, -1); dots(); return; }
-    if (entry.length >= 4) return;
+    if (entry.length >= PINLEN) return;
     entry += k; dots();
-    if (entry.length === 4) { busy = true; setTimeout(check, 180); }
+    if (entry.length === PINLEN) { busy = true; setTimeout(check, 150); }
   }
   function check(){
-    var p = entry;
-    if (setting) {
-      if (!firstPin) { firstPin = p; entry = ''; dots(); msg('Type the same PIN again'); busy = false; return; }
-      if (p !== firstPin) { firstPin = ''; busy = false; return bad("Those didn't match. Create your PIN again"); }
-      sha(p).then(function(h){ db.settings.pinHash = h; save(); setting = false; busy = false; openApp(); toast('PIN set'); });
-      return;
-    }
-    sha(p).then(function(h){ busy = false; if (h === db.settings.pinHash) { entry = ''; openApp(); } else bad('Wrong PIN, try again'); });
+    msg('Checking…');
+    api('login', { method: 'POST', body: JSON.stringify({ pin: entry }) }).then(function(r){
+      busy = false; token = r.token; try { localStorage.setItem('dp-ob-token', token); } catch (e) {} entry = ''; dots(); openApp();
+    }, function(e){
+      busy = false;
+      if (e.status === 429) bad('Too many tries. Try again in ' + (e.body.minutes || 15) + ' minutes');
+      else if (e.status === 401) bad('Wrong PIN' + (e.body && e.body.left ? ', ' + e.body.left + ' tries left' : ''));
+      else bad("Can't reach the server. Check your internet");
+    });
   }
   $('#keypad').addEventListener('click', function(e){ var b = e.target.closest('[data-k]'); if (b) press(b.getAttribute('data-k')); });
   document.addEventListener('keydown', function(e){ if ($('#lock').hidden) return; if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del'); });
   $('#lock-form').addEventListener('submit', function(e){ e.preventDefault(); });
-  $('#lock-btn').addEventListener('click', function(){ try { sessionStorage.removeItem('dp-ob-open'); } catch (e) {} location.reload(); });
-  if (!setting && unlocked()) openApp();
+  $('#lock-btn').addEventListener('click', function(){ logout('Locked. Enter your PIN'); });
+  if (token) openApp();
 
   /* ---------- navigation ---------- */
   var current = null, filter = 'active';
@@ -462,13 +512,13 @@
   function viewSettings(){
     var v = $('[data-view=settings]');
     v.innerHTML = '<h2>Settings</h2><div class="card"><h3>Payments</h3><div class="grid2"><label class="f">CIBC First Pay number<input id="set-fp" value="' + esc(db.settings.firstPay) + '"></label><label class="f">Deposit %<input id="set-dep" inputmode="numeric" value="' + esc(db.settings.deposit) + '"></label></div></div>' +
-      '<div class="card"><h3>Backup</h3><p class="small muted">Your orders live only on this phone or laptop. Download a backup every week or so, and use it to move everything to another device.</p><div class="row"><button class="b b-main" id="bk-down">Download backup</button><label class="b">Restore from backup<input type="file" id="bk-up" accept=".json,application/json" hidden></label></div></div>' +
-      '<div class="card"><h3>PIN</h3><div class="row"><button class="b" id="pin-reset">Change PIN</button></div></div>' +
-      '<p class="small muted" style="margin-top:14px">' + db.orders.length + ' orders · ' + db.ingredients.length + ' ingredients · ' + Object.keys(db.recipes).length + ' recipes saved on this device.</p>';
+      '<div class="card"><h3>Backup</h3><p class="small muted">Your orders are saved online and show up on any phone or laptop you log in on. You can still download a copy to keep for your records.</p><div class="row"><button class="b b-main" id="bk-down">Download backup</button><label class="b">Restore from backup<input type="file" id="bk-up" accept=".json,application/json" hidden></label></div></div>' +
+      '<div class="card"><h3>Change PIN</h3><div class="grid2"><label class="f">New 6-number PIN<input id="pin-new" type="password" inputmode="numeric" maxlength="6"></label><label class="f">Type it again<input id="pin-new2" type="password" inputmode="numeric" maxlength="6"></label></div><div class="row" style="margin-top:10px"><button class="b b-main" id="pin-save">Save new PIN</button></div></div>' +
+      '<p class="small muted" style="margin-top:14px">' + db.orders.length + ' orders · ' + db.ingredients.length + ' ingredients · ' + Object.keys(db.recipes).length + ' recipes saved online.</p>';
     $('#set-fp').addEventListener('change', function(e){ db.settings.firstPay = e.target.value; save(); toast('Saved'); });
     $('#set-dep').addEventListener('change', function(e){ db.settings.deposit = num(e.target.value) || 50; save(); toast('Saved'); });
     $('#bk-down').addEventListener('click', function(){ var d = JSON.parse(JSON.stringify(db)); var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 1)], { type: 'application/json' })); a.download = 'de-patisserie-orders-' + todayISO() + '.json'; a.click(); toast('Backup downloaded'); });
     $('#bk-up').addEventListener('change', function(e){ var f = e.target.files[0]; if (!f) return; var r = new FileReader(); r.onload = function(){ try { var d = JSON.parse(r.result); if (!d.orders) throw 0; var pin = db.settings.pinHash; db = d; db.settings.pinHash = db.settings.pinHash || pin; save(); toast('Backup restored'); go('home'); } catch (x) { toast("That file isn't a backup"); } }; r.readAsText(f); });
-    $('#pin-reset').addEventListener('click', function(){ db.settings.pinHash = ''; save(); try { sessionStorage.removeItem('dp-ob-open'); } catch (e) {} location.reload(); });
+    $('#pin-save').addEventListener('click', function(){ var a = $('#pin-new').value, b2 = $('#pin-new2').value; if (!/^\d{6}$/.test(a)) return toast('The PIN must be 6 numbers'); if (a !== b2) return toast("The two PINs don't match"); api('book?type=pin', { method: 'POST', body: JSON.stringify({ pin: a }) }).then(function(){ $('#pin-new').value = $('#pin-new2').value = ''; toast('New PIN saved'); }, function(){ toast("Couldn't save the PIN. Try again"); }); });
   }
 })();
