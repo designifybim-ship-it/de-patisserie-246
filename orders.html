@@ -8,7 +8,8 @@
 <link rel="icon" type="image/png" href="assets/img/logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/orders.css?v=5">
+<link rel="stylesheet" href="css/orders.css?v=6">
+<script defer src="https://unpkg.com/@phosphor-icons/web@2.1.1"></script>
 <meta name="theme-color" content="#e64870">
 </head>
 <body>
@@ -27,21 +28,26 @@
 </div>
 
 <div class="app" id="app" hidden>
+  <aside class="side">
+    <div class="side-brand"><img src="assets/img/logo.png" alt=""><div><strong>De' Patisserie</strong><small>Order book</small></div></div>
+    <nav class="side-nav" aria-label="Order book">
+      <button type="button" data-tab="home"><i class="ph-duotone ph-squares-four" aria-hidden="true"></i><span>Dashboard</span></button>
+      <button type="button" data-tab="orders"><i class="ph-duotone ph-list-checks" aria-hidden="true"></i><span>Orders</span><em class="nav-badge" data-badge hidden></em></button>
+      <button type="button" data-tab="add"><i class="ph-duotone ph-plus-circle" aria-hidden="true"></i><span>New order</span></button>
+      <button type="button" data-tab="invoices"><i class="ph-duotone ph-receipt" aria-hidden="true"></i><span>Invoices</span></button>
+      <button type="button" data-tab="costs"><i class="ph-duotone ph-chef-hat" aria-hidden="true"></i><span>Recipes &amp; costs</span></button>
+      <button type="button" data-tab="shop"><i class="ph-duotone ph-basket" aria-hidden="true"></i><span>Shopping list</span></button>
+      <button type="button" data-tab="settings"><i class="ph-duotone ph-gear-six" aria-hidden="true"></i><span>Settings</span></button>
+    </nav>
+    <div class="side-foot"><span class="sync" data-state="saving"><span class="sync-t">Loading</span></span><button type="button" class="ib" data-lock title="Lock" aria-label="Lock"><i class="ph-duotone ph-lock-simple" aria-hidden="true"></i></button></div>
+  </aside>
+
   <header class="top">
     <img src="assets/img/logo.png" alt="" class="top-logo">
-    <div><strong>Order book</strong><small id="top-sub">De' Patisserie</small></div>
-    <button class="b b-ghost top-lock" id="lock-btn" type="button">Lock</button>
+    <strong>Order book</strong>
+    <span class="sync" data-state="saving"><span class="sync-t">Loading</span></span>
+    <button type="button" class="ib" data-lock title="Lock" aria-label="Lock"><i class="ph-duotone ph-lock-simple" aria-hidden="true"></i></button>
   </header>
-
-  <nav class="tabs" id="tabs">
-    <button data-tab="home" class="on">Overview</button>
-    <button data-tab="orders">Orders</button>
-    <button data-tab="add">+ New order</button>
-    <button data-tab="invoices">Invoices</button>
-    <button data-tab="costs">Recipes &amp; costs</button>
-    <button data-tab="shop">Shopping list</button>
-    <button data-tab="settings">Settings</button>
-  </nav>
 
   <main class="wrap">
     <section data-view="home"></section>
@@ -54,10 +60,24 @@
     <section data-view="shop" hidden></section>
     <section data-view="settings" hidden></section>
   </main>
+
+  <nav class="dock" aria-label="Order book">
+    <button type="button" data-tab="home"><i class="ph-duotone ph-squares-four" aria-hidden="true"></i><span>Dashboard</span></button>
+    <button type="button" data-tab="orders"><i class="ph-duotone ph-list-checks" aria-hidden="true"></i><span>Orders</span><em class="nav-badge" data-badge hidden></em></button>
+    <button type="button" data-tab="add" class="dock-new"><i class="ph-bold ph-plus" aria-hidden="true"></i><span>New</span></button>
+    <button type="button" data-tab="invoices"><i class="ph-duotone ph-receipt" aria-hidden="true"></i><span>Invoices</span></button>
+    <button type="button" data-more><i class="ph-duotone ph-dots-three-outline" aria-hidden="true"></i><span>More</span></button>
+  </nav>
+  <div class="more" id="more" hidden>
+    <button type="button" class="act t-pink" data-tab="costs"><span class="act-i"><i class="ph-duotone ph-chef-hat" aria-hidden="true"></i></span><b>Recipes</b></button>
+    <button type="button" class="act t-green" data-tab="shop"><span class="act-i"><i class="ph-duotone ph-basket" aria-hidden="true"></i></span><b>Shopping</b></button>
+    <button type="button" class="act t-violet" data-tab="settings"><span class="act-i"><i class="ph-duotone ph-gear-six" aria-hidden="true"></i></span><b>Settings</b></button>
+    <button type="button" class="act t-grey" data-lock><span class="act-i"><i class="ph-duotone ph-lock-simple" aria-hidden="true"></i></span><b>Lock</b></button>
+  </div>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script src="js/menu-data.js?v=1"></script>
-<script src="js/orders.js?v=5"></script>
+<script src="js/orders.js?v=6"></script>
 </body>
 </html>

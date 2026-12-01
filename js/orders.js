@@ -1,4 +1,4 @@
-/* De' Patisserie order book. Everything is stored in this browser only (localStorage). */
+/* De' Patisserie order book. Saved online (Vercel Blob) with a copy in this browser. */
 (function(){
   'use strict';
   var MENU = window.DP_MENU || [];
@@ -40,7 +40,7 @@
     });
   }
   function dataPart(){ return { ingredients: db.ingredients, recipes: db.recipes, settings: { firstPay: db.settings.firstPay, deposit: db.settings.deposit }, seq: db.seq, invSeq: db.invSeq || 0 }; }
-  function syncState(t){ var el = document.getElementById('top-sub'); if (el) el.textContent = t; }
+  function syncState(t){ var st = /saved/i.test(t) ? 'ok' : /offline/i.test(t) ? 'off' : 'saving'; Array.prototype.forEach.call(document.querySelectorAll('.sync'), function(el){ el.setAttribute('data-state', st); el.title = t; el.querySelector('.sync-t').textContent = st === 'ok' ? 'Saved' : st === 'off' ? 'Offline' : t.replace(/…$/, ''); }); }
   function save(){
     try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {}
     if (!token) return;
@@ -210,63 +210,135 @@
   $('#keypad').addEventListener('click', function(e){ var b = e.target.closest('[data-k]'); if (b) press(b.getAttribute('data-k')); });
   document.addEventListener('keydown', function(e){ if ($('#lock').hidden) return; if (/^\d$/.test(e.key)) press(e.key); else if (e.key === 'Backspace') press('del'); });
   $('#lock-form').addEventListener('submit', function(e){ e.preventDefault(); });
-  $('#lock-btn').addEventListener('click', function(){ logout('Locked. Enter your PIN'); });
   if (token) openApp();
+
+  /* ---------- icons + building blocks ---------- */
+  function I(n, w){ return '<i class="ph-' + (w || 'duotone') + ' ph-' + n + '" aria-hidden="true"></i>'; }
+  var STI = { new: ['sparkle', 'amber'], approved: ['check-circle', 'blue'], deposit: ['coins', 'green'], baking: ['cooking-pot', 'pink'], ready: ['package', 'violet'], done: ['confetti', 'grey'],
+    inquiry: ['question', 'teal'], hold: ['pause-circle', 'plum'], declined: ['x-circle', 'red'], cancelled: ['prohibit', 'grey'] };
+  function badge(s){ return '<span class="st t-' + STI[s][1] + '">' + I(STI[s][0], 'fill') + ST[s] + '</span>'; }
+  function act(icon, label, attrs, tone, cls){ return '<button type="button" class="act t-' + (tone || 'pink') + (cls ? ' ' + cls : '') + '" ' + (attrs || '') + '><span class="act-i">' + I(icon) + '</span><b>' + label + '</b></button>'; }
+  function actA(icon, label, href, tone, cls, attrs){ return '<a class="act t-' + (tone || 'pink') + (cls ? ' ' + cls : '') + '" href="' + href + '" target="_blank" rel="noopener" ' + (attrs || '') + '><span class="act-i">' + I(icon) + '</span><b>' + label + '</b></a>'; }
+  function ib(icon, label, attrs, tone){ return '<button type="button" class="ib' + (tone ? ' t-' + tone : '') + '" title="' + label + '" aria-label="' + label + '" ' + (attrs || '') + '>' + I(icon, 'bold') + '</button>'; }
+  function head(title, sub, acts){ return '<div class="ph"><div class="ph-t">' + (sub ? '<p class="eyebrow">' + sub + '</p>' : '') + '<h2>' + title + '</h2></div>' + (acts ? '<div class="ph-acts">' + acts + '</div>' : '') + '</div>'; }
+  function h3(icon, t){ return '<h3>' + I(icon) + t + '</h3>'; }
+  function find(id){ return db.orders.filter(function(x){ return x.id === id; })[0]; }
 
   /* ---------- navigation ---------- */
   var current = null, filter = 'active';
-  $('#tabs').addEventListener('click', function(e){ var b = e.target.closest('[data-tab]'); if (b) go(b.getAttribute('data-tab')); });
+  function closeMore(){ var m = $('#more'); if (m) m.hidden = true; }
+  document.addEventListener('click', function(e){
+    var t = e.target.closest('[data-tab]'); if (t) { closeMore(); go(t.getAttribute('data-tab')); return; }
+    if (e.target.closest('[data-more]')) { $('#more').hidden = !$('#more').hidden; return; }
+    if (e.target.closest('[data-lock]')) { closeMore(); logout('Locked. Enter your PIN'); return; }
+    if (!e.target.closest('#more')) closeMore();
+    var g = e.target.closest('[data-go]'); if (g) { e.preventDefault(); go(g.getAttribute('data-go')); return; }
+    var f = e.target.closest('[data-filter]'); if (f) { filter = f.getAttribute('data-filter'); go('orders'); return; }
+    var iv = e.target.closest('[data-invoice]'); if (iv) { go('invoice', iv.getAttribute('data-invoice')); return; }
+    if (e.target.closest('a')) return;
+    var o = e.target.closest('[data-open]'); if (o) go('detail', o.getAttribute('data-open'));
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key !== 'Enter' || !e.target.getAttribute) return;
+    if (e.target.hasAttribute('data-open') && e.target.tagName === 'DIV') go('detail', e.target.getAttribute('data-open'));
+    else if (e.target.hasAttribute('data-invoice') && e.target.tagName === 'DIV') go('invoice', e.target.getAttribute('data-invoice'));
+  });
   function go(view, id){
     $$('[data-view]').forEach(function(s){ s.hidden = s.getAttribute('data-view') !== view; });
-    $$('#tabs [data-tab]').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-tab') === (view === 'detail' ? 'orders' : view === 'invoice' ? 'invoices' : view)); });
+    var tab = view === 'detail' ? 'orders' : view === 'invoice' ? 'invoices' : view;
+    $$('[data-tab]').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-tab') === tab); });
+    var mb = $('[data-more]'); if (mb) mb.classList.toggle('on', ['costs', 'shop', 'settings'].indexOf(tab) > -1);
     current = id || null;
     ({ home: viewHome, orders: viewOrders, add: viewAdd, detail: viewDetail, costs: viewCosts, shop: viewShop, settings: viewSettings, invoices: viewInvoices, invoice: viewInvoice })[view]();
+    badges();
     window.scrollTo(0, 0);
   }
-  document.addEventListener('click', function(e){ var o = e.target.closest('[data-open]'); if (o) go('detail', o.getAttribute('data-open')); var iv = e.target.closest('[data-invoice]'); if (iv) go('invoice', iv.getAttribute('data-invoice')); });
+  function badges(){ var n = db.orders.filter(function(o){ return o.status === 'new'; }).length; $$('[data-badge]').forEach(function(b){ b.textContent = n || ''; b.hidden = !n; }); }
 
+  /* ---------- order rows ---------- */
+  function dateTile(iso){
+    var p = iso ? iso.split('-') : null, d = p ? new Date(+p[0], +p[1] - 1, +p[2]) : null;
+    return '<span class="odate">' + (d ? '<small>' + d.toLocaleDateString('en-GB', { weekday: 'short' }) + '</small><b>' + d.getDate() + '</b><small>' + d.toLocaleDateString('en-GB', { month: 'short' }) + '</small>' : I('calendar-blank') + '<small>No date</small>') + '</span>';
+  }
+  function summary(o){ return o.items.map(function(it){ return num(it.qty) + ' x ' + it.name; }).join(', ') || 'No items yet'; }
+  function paidText(o){ var t = total(o); return num(o.paid) >= t && t ? 'Paid in full' : num(o.paid) ? 'Paid ' + money(o.paid) : 'Nothing paid'; }
+  function where(o){ return I(o.method === 'Delivery' ? 'moped' : 'storefront', 'bold') + ' ' + esc(o.method + (o.time ? ' · ' + o.time : '') + (o.method === 'Delivery' && o.parish ? ' · ' + o.parish : '')); }
   function orderRow(o){
-    var p = o.date ? o.date.split('-') : null, d = p ? new Date(+p[0], +p[1] - 1, +p[2]) : null;
-    var sum = o.items.map(function(it){ return num(it.qty) + ' x ' + it.name; }).join(', ') || 'No items yet';
-    return '<button type="button" class="oitem" data-open="' + o.id + '"><span class="odate">' + (d ? '<b>' + d.getDate() + '</b><small>' + d.toLocaleDateString('en-GB', { month: 'short' }) + '</small>' : '<small>No date</small>') + '</span>' +
-      '<span style="min-width:0"><span class="oname">' + esc(o.name || 'No name') + '</span> <span class="pill st-' + o.status + '">' + ST[o.status] + '</span><span class="osum" style="display:block">' + esc(sum) + '</span>' +
-      '<span class="osum" style="display:block">' + esc(o.method + (o.time ? ' · ' + o.time : '')) + '</span></span>' +
-      '<span class="oright"><b>' + money(total(o)) + '</b><small class="muted">' + (num(o.paid) >= total(o) && total(o) ? 'Paid in full' : num(o.paid) ? 'Paid ' + money(o.paid) : 'Nothing paid') + '</small></span></button>';
+    return '<div class="orow" role="button" tabindex="0" data-open="' + o.id + '">' + dateTile(o.date) +
+      '<span class="omain"><span class="oname">' + esc(o.name || 'No name') + (o.source === 'website' ? '<span class="osrc">from website</span>' : '') + '</span>' + badge(o.status) +
+      '<span class="osum">' + esc(summary(o)) + '</span><span class="osum">' + where(o) + '</span></span>' +
+      '<span class="oright"><b>' + money(total(o)) + '</b><small>' + paidText(o) + '</small></span>' +
+      '<span class="oacts">' + (o.phone ? '<a class="ib t-wa" href="' + waLink(o.phone) + '" target="_blank" rel="noopener" title="Open WhatsApp chat" aria-label="Open WhatsApp chat">' + I('whatsapp-logo', 'bold') + '</a>' : '') + ib('receipt', 'Invoice', 'data-invoice="' + o.id + '"', 'berry') + '</span></div>';
+  }
+  var DECIDE = [['approved', 'check-circle', 'Approve', 'green'], ['inquiry', 'question', 'Ask', 'teal'], ['hold', 'pause-circle', 'Hold', 'plum'], ['declined', 'x-circle', 'Decline', 'red']];
+  function decideRow(o){
+    return '<div class="drow" role="button" tabindex="0" data-open="' + o.id + '">' + dateTile(o.date) +
+      '<span class="omain"><span class="oname">' + esc(o.name || 'No name') + (o.source === 'website' ? '<span class="osrc">from website</span>' : '') + '</span>' + badge(o.status) +
+      '<span class="osum">' + esc(summary(o)) + '</span><span class="osum"><b class="dmoney">' + money(total(o)) + '</b> · ' + where(o) + '</span></span>' +
+      '<span class="dacts">' + DECIDE.map(function(d){ return act(d[1], d[2], 'data-decide="' + d[0] + '"', d[3], 'sm' + (o.status === d[0] ? ' on' : '')); }).join('') + '</span></div>';
+  }
+  function decided(o, st){
+    o.status = st; save(); toast(ST[st] + '. Now send the message below.');
+    go('detail', o.id);
+    setTimeout(function(){ var m = $('#msg-card'); if (m) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
   }
 
-  /* ---------- overview ---------- */
-  function viewHome(){
-    var t = todayISO(), wk = addDays(t, 7), act = db.orders.filter(function(o){ return !closed(o); });
-    var toReview = act.filter(function(o){ return o.status === 'new'; });
-    var awaiting = act.filter(function(o){ return o.status === 'approved'; });
-    var week = act.filter(function(o){ return o.date && o.date >= t && o.date <= wk; }).sort(function(a, b){ return (a.date + a.time).localeCompare(b.date + b.time); });
-    var month = t.slice(0, 7), mo = db.orders.filter(function(o){ return o.status !== 'cancelled' && (o.date || o.created).slice(0, 7) === month; });
-    var rev = mo.reduce(function(s, o){ return s + total(o); }, 0), cost = mo.reduce(function(s, o){ return s + orderCost(o).cost; }, 0);
-    var owed = act.reduce(function(s, o){ return s + Math.max(0, balance(o)); }, 0);
-    var h = '<h2>Hi Daneisha &#9825;</h2><div class="stats">' +
-      '<div class="stat hot"><small>To review</small><b>' + toReview.length + '</b></div>' +
-      '<div class="stat"><small>Waiting on deposit</small><b>' + awaiting.length + '</b></div>' +
-      '<div class="stat"><small>This month\'s sales</small><b>' + money(rev) + '</b></div>' +
-      '<div class="stat"><small>Still to collect</small><b>' + money(owed) + '</b></div></div>';
-    h += '<div class="card"><div class="row" style="justify-content:space-between"><h3>Coming up this week</h3><button class="b b-main b-sm" data-go="add">+ New order</button></div>' + (week.length ? '<div class="olist">' + week.map(orderRow).join('') + '</div>' : '<p class="empty">Nothing due in the next 7 days.</p>') + '</div>';
-    if (toReview.length) h += '<div class="card"><h3>New orders to review</h3><div class="olist">' + toReview.map(orderRow).join('') + '</div></div>';
-    if (cost) h += '<p class="small muted" style="margin-top:12px">Estimated ingredient cost this month: ' + money(cost) + ' &middot; estimated profit: ' + money(rev - cost) + ' (only counts items with recipes filled in).</p>';
-    $('[data-view=home]').innerHTML = h;
+  /* ---------- dashboard ---------- */
+  function kpi(icon, label, val, tone, attrs, sub){
+    var tag = attrs ? 'button' : 'div';
+    return '<' + tag + (attrs ? ' type="button" ' + attrs : '') + ' class="kpi t-' + tone + '"><span class="kpi-i">' + I(icon) + '</span><span class="kpi-t"><small>' + label + '</small><b>' + val + '</b>' + (sub ? '<em>' + sub + '</em>' : '') + '</span></' + tag + '>';
   }
-  document.addEventListener('click', function(e){ var g = e.target.closest('[data-go]'); if (g) go(g.getAttribute('data-go')); });
+  function viewHome(){
+    var v = $('[data-view=home]'), t = todayISO(), wk = addDays(t, 6), live = db.orders.filter(function(o){ return !closed(o); });
+    var review = live.filter(function(o){ return o.status === 'new' || o.status === 'inquiry' || o.status === 'hold'; }).sort(function(a, b){ return (a.date || '9999').localeCompare(b.date || '9999'); });
+    var nNew = live.filter(function(o){ return o.status === 'new'; }).length, nWait = live.filter(function(o){ return o.status === 'approved'; }).length;
+    var week = live.filter(function(o){ return o.date && o.date >= t && o.date <= wk; }).sort(function(a, b){ return (a.date + a.time).localeCompare(b.date + b.time); });
+    var month = t.slice(0, 7), mo = db.orders.filter(function(o){ return o.status !== 'cancelled' && o.status !== 'declined' && (o.date || o.created).slice(0, 7) === month; });
+    var rev = mo.reduce(function(s, o){ return s + total(o); }, 0), cost = mo.reduce(function(s, o){ return s + orderCost(o).cost; }, 0);
+    var owed = live.reduce(function(s, o){ return s + Math.max(0, balance(o)); }, 0);
+    var hr = new Date().getHours(), hi = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+    var h = head(hi + ', Daneisha', niceDate(t, true), act('plus', 'New order', 'data-go="add"', 'main') + act('receipt', 'Invoice', 'data-go="invoices"', 'berry') + act('basket', 'Shopping', 'data-go="shop"', 'green'));
+    h += '<div class="kpis">' +
+      kpi('sparkle', 'To review', nNew, 'amber', 'data-filter="new"', nNew ? 'Tap to see them' : 'All caught up') +
+      kpi('hourglass-medium', 'Deposit due', nWait, 'blue', 'data-filter="approved"', 'Approved, unpaid') +
+      kpi('calendar-check', 'This week', week.length, 'pink', 'data-filter="active"', 'Due in 7 days') +
+      kpi('chart-line-up', 'Month sales', money(rev), 'green', '', mo.length + ' order' + (mo.length === 1 ? '' : 's')) +
+      kpi('hand-coins', 'To collect', money(owed), 'violet', '', 'Balances still due') + '</div>';
+    h += '<div class="dash"><section class="panel span2"><div class="panel-h">' + h3('bell', 'Needs your decision') + (review.length ? '<span class="count">' + review.length + '</span>' : '') + '</div>' +
+      (review.length ? '<div class="dlist">' + review.map(decideRow).join('') + '</div>' : '<div class="calm">' + I('heart') + '<p>All caught up. New website orders show up here.</p></div>') + '</section>';
+    var sel = viewHome.day && viewHome.day >= t && viewHome.day <= wk ? viewHome.day : '', days = [];
+    for (var i = 0; i < 7; i++) days.push(addDays(t, i));
+    var wl = week.filter(function(o){ return !sel || o.date === sel; });
+    h += '<section class="panel"><div class="panel-h">' + h3('calendar-dots', 'Next 7 days') + (sel ? '<button type="button" class="lnk" data-day="">Show all</button>' : '') + '</div><div class="week">' +
+      days.map(function(d){ var n = week.filter(function(o){ return o.date === d; }).length, p = d.split('-'), dd = new Date(+p[0], +p[1] - 1, +p[2]);
+        return '<button type="button" class="wday' + (d === sel ? ' on' : '') + (n ? ' has' : '') + '" data-day="' + d + '" aria-label="' + dd.toDateString() + ', ' + n + ' orders"><small>' + (d === t ? 'Today' : dd.toLocaleDateString('en-GB', { weekday: 'short' })) + '</small><b>' + dd.getDate() + '</b><i>' + (n || '') + '</i></button>'; }).join('') + '</div>' +
+      (wl.length ? '<div class="olist">' + wl.map(orderRow).join('') + '</div>' : '<div class="calm sm">' + I('cake') + '<p>' + (sel ? 'Nothing due that day.' : 'Nothing due in the next 7 days.') + '</p></div>') + '</section>';
+    var pipe = ['new', 'inquiry', 'hold', 'approved', 'deposit', 'baking', 'ready'], counts = pipe.map(function(k){ return live.filter(function(o){ return o.status === k; }).length; }), max = Math.max.apply(null, counts.concat([1]));
+    h += '<section class="panel"><div class="panel-h">' + h3('list-checks', 'Where orders are') + '</div><div class="pipe">' +
+      pipe.map(function(k, i){ return '<button type="button" class="prow t-' + STI[k][1] + '" data-filter="' + k + '"><span class="prow-i">' + I(STI[k][0]) + '</span><span class="prow-l">' + ST[k] + '</span><span class="prow-bar"><i style="width:' + Math.round(counts[i] / max * 100) + '%"></i></span><b>' + counts[i] + '</b></button>'; }).join('') + '</div>' +
+      (cost ? '<p class="note">' + I('piggy-bank') + '<span>Ingredients this month about ' + money(cost) + ', so profit about ' + money(rev - cost) + '. Only items with recipes are counted.</span></p>' : '') + '</section></div>';
+    v.innerHTML = h;
+    $$('[data-day]', v).forEach(function(b){ b.addEventListener('click', function(){ viewHome.day = b.getAttribute('data-day'); viewHome(); }); });
+    $$('[data-decide]', v).forEach(function(b){ b.addEventListener('click', function(e){ e.stopPropagation(); var o = find(b.closest('[data-open]').getAttribute('data-open')); if (o) decided(o, b.getAttribute('data-decide')); }); });
+  }
 
   /* ---------- orders list ---------- */
   function viewOrders(){
-    var F = [['active', 'Active'], ['new', 'To review'], ['inquiry', 'Inquiry'], ['hold', 'On hold'], ['approved', 'Approved'], ['deposit', 'Deposit paid'], ['baking', 'Baking'], ['ready', 'Ready'], ['done', 'Completed'], ['declined', 'Declined'], ['cancelled', 'Cancelled'], ['all', 'All']];
-    var list = db.orders.filter(function(o){ return filter === 'all' ? true : filter === 'active' ? (!closed(o)) : o.status === filter; });
+    var F = [['active', 'Active', 'tray'], ['new', 'To review', 'sparkle'], ['inquiry', 'Inquiry', 'question'], ['hold', 'On hold', 'pause-circle'], ['approved', 'Approved', 'check-circle'], ['deposit', 'Deposit paid', 'coins'],
+      ['baking', 'Baking', 'cooking-pot'], ['ready', 'Ready', 'package'], ['done', 'Completed', 'confetti'], ['declined', 'Declined', 'x-circle'], ['cancelled', 'Cancelled', 'prohibit'], ['all', 'All', 'list']];
+    function match(o, f){ return f === 'all' ? true : f === 'active' ? !closed(o) : o.status === f; }
+    var list = db.orders.filter(function(o){ return match(o, filter); });
     var q = (viewOrders.q || '').toLowerCase();
     if (q) list = list.filter(function(o){ return (o.name + ' ' + o.phone + ' ' + o.items.map(function(i){ return i.name; }).join(' ')).toLowerCase().indexOf(q) > -1; });
     list.sort(function(a, b){ return ((a.date || '9999') + a.time).localeCompare((b.date || '9999') + b.time); });
-    var h = '<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Orders</h2><button class="b b-main" data-go="add">+ New order</button></div>' +
-      '<input class="in" id="o-search" placeholder="Search name, number or item" value="' + esc(viewOrders.q || '') + '" style="margin-bottom:10px">' +
-      '<div class="filters">' + F.map(function(f){ return '<button data-f="' + f[0] + '" class="' + (filter === f[0] ? 'on' : '') + '">' + f[1] + '</button>'; }).join('') + '</div>';
-    if (!list.length) h += '<p class="empty">No orders here yet. Tap <b>+ New order</b> and paste a WhatsApp message.</p>';
-    else { var last = ''; h += '<div class="olist">'; list.forEach(function(o){ var k = o.date || ''; if (k !== last) { h += '<div class="day-h">' + niceDate(k, true) + '</div>'; last = k; } h += orderRow(o); }); h += '</div>'; }
+    var nAct = db.orders.filter(function(o){ return !closed(o); }).length;
+    var h = head('Orders', nAct + ' active', act('plus', 'New order', 'data-go="add"', 'main'));
+    h += '<div class="search">' + I('magnifying-glass', 'bold') + '<input id="o-search" placeholder="Search name, number or item" value="' + esc(viewOrders.q || '') + '" aria-label="Search orders"></div>';
+    h += '<div class="ftabs">' + F.map(function(f){ var n = db.orders.filter(function(o){ return match(o, f[0]); }).length;
+      if (!n && ['active', 'new', 'all'].indexOf(f[0]) < 0 && filter !== f[0]) return '';
+      return '<button type="button" data-f="' + f[0] + '" class="' + (filter === f[0] ? 'on' : '') + '">' + I(f[2]) + '<span>' + f[1] + '</span><em>' + n + '</em></button>'; }).join('') + '</div>';
+    if (!list.length) h += '<div class="calm panel">' + I('tray') + '<p>' + (q ? 'No orders match that search.' : 'No orders here yet.') + '</p></div>';
+    else { var last = null; h += '<div class="olist">'; list.forEach(function(o){ var k = o.date || ''; if (k !== last) { h += '<div class="day-h">' + I('calendar-blank', 'bold') + niceDate(k, true) + '</div>'; last = k; } h += orderRow(o); }); h += '</div>'; }
     var v = $('[data-view=orders]'); v.innerHTML = h;
     $$('[data-f]', v).forEach(function(b){ b.addEventListener('click', function(){ filter = b.getAttribute('data-f'); viewOrders(); }); });
     var s = $('#o-search'); s.addEventListener('input', function(){ viewOrders.q = s.value; var pos = s.selectionStart; viewOrders(); var n = $('#o-search'); n.focus(); n.setSelectionRange(pos, pos); });
@@ -275,21 +347,22 @@
   /* ---------- add (paste) ---------- */
   function viewAdd(){
     var v = $('[data-view=add]');
-    v.innerHTML = '<h2>New order</h2><div class="card"><h3>Paste the WhatsApp message</h3><p class="muted small">Long-press the customer\'s order message in WhatsApp, tap Copy, then paste it here. The details fill in by themselves and you can fix anything after.</p>' +
-      '<textarea id="paste" rows="9" class="in" style="width:100%;padding:12px;border:1.5px solid var(--p200);border-radius:14px;font-size:15px" placeholder="Hello De\' Patisserie, I would like to place an order..."></textarea>' +
-      '<div class="row" style="margin-top:10px"><button class="b b-main" id="p-read">Read message</button><button class="b" id="p-paste">Paste from clipboard</button><button class="b b-ghost" id="p-blank">Start a blank order</button></div><div id="p-out" style="margin-top:14px"></div></div>';
+    v.innerHTML = head('New order', 'Paste a WhatsApp message or start blank') + '<div class="panel">' + h3('clipboard-text', 'Paste the WhatsApp message') +
+      '<p class="muted small">Long-press the customer\'s order message in WhatsApp, tap Copy, then paste it here. The details fill in by themselves and you can fix anything after.</p>' +
+      '<textarea id="paste" rows="9" class="paste" placeholder="Hello De\' Patisserie, I would like to place an order..."></textarea>' +
+      '<div class="acts">' + act('magic-wand', 'Read message', 'id="p-read"', 'main', 'h') + act('clipboard', 'Paste', 'id="p-paste"', 'pink', 'h') + act('note-pencil', 'Blank order', 'id="p-blank"', 'berry', 'h') + '</div><div id="p-out"></div></div>';
     $('#p-paste').addEventListener('click', function(){ if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(function(t){ $('#paste').value = t; read(); }, function(){ toast('Long-press the box and choose Paste'); }); else toast('Long-press the box and choose Paste'); });
     $('#p-blank').addEventListener('click', function(){ var o = newOrder(); addOrder(o); go('detail', o.id); });
     $('#p-read').addEventListener('click', read);
     function read(){
       var raw = $('#paste').value.trim(); if (!raw) return toast('Paste a message first');
       var o = parseMessage(raw), sub = subtotal(o);
-      var out = '<div class="parsed"><div><b>Customer:</b> ' + esc(o.name || 'not found') + (o.phone ? ' · ' + esc(o.phone) : '') + '</div>' +
-        '<div><b>' + o.method + ':</b> ' + esc(niceDate(o.date, true)) + (o.time ? ' at ' + esc(o.time) : '') + (o.parish ? ' · ' + esc(o.parish) : '') + '</div>' +
-        '<div><b>Items:</b><br>' + (o.items.length ? o.items.map(function(it){ return '&bull; ' + num(it.qty) + ' x ' + esc(it.name) + (it.flavour ? ' (' + esc(it.flavour) + ')' : '') + ' &mdash; ' + money(num(it.qty) * num(it.price)) + (it.menuId ? '' : ' <span class="small muted">(not on menu)</span>'); }).join('<br>') : 'none found, you can add them on the next screen') + '</div>' +
-        (o.colours ? '<div><b>Colours:</b> ' + esc(o.colours) + '</div>' : '') + (o.message ? '<div><b>Message on top:</b> ' + esc(o.message) + '</div>' : '') + (o.notes ? '<div><b>Notes:</b> ' + esc(o.notes) + '</div>' : '') +
-        '<div><b>Items total:</b> ' + money(sub) + '</div></div>' +
-        '<div class="row" style="margin-top:12px"><button class="b b-main" id="p-save">Save order</button></div>';
+      var out = '<div class="parsed"><div>' + I('user') + '<span><b>Customer</b> ' + esc(o.name || 'not found') + (o.phone ? ' · ' + esc(o.phone) : '') + '</span></div>' +
+        '<div>' + I(o.method === 'Delivery' ? 'moped' : 'storefront') + '<span><b>' + o.method + '</b> ' + esc(niceDate(o.date, true)) + (o.time ? ' at ' + esc(o.time) : '') + (o.parish ? ' · ' + esc(o.parish) : '') + '</span></div>' +
+        '<div>' + I('cake') + '<span><b>Items</b><br>' + (o.items.length ? o.items.map(function(it){ return num(it.qty) + ' x ' + esc(it.name) + (it.flavour ? ' (' + esc(it.flavour) + ')' : '') + ' &mdash; ' + money(num(it.qty) * num(it.price)) + (it.menuId ? '' : ' <span class="small muted">(not on menu)</span>'); }).join('<br>') : 'none found, you can add them on the next screen') + '</span></div>' +
+        (o.colours ? '<div>' + I('palette') + '<span><b>Colours</b> ' + esc(o.colours) + '</span></div>' : '') + (o.message ? '<div>' + I('pencil-simple') + '<span><b>Message on top</b> ' + esc(o.message) + '</span></div>' : '') + (o.notes ? '<div>' + I('note-pencil') + '<span><b>Notes</b> ' + esc(o.notes) + '</span></div>' : '') +
+        '<div>' + I('currency-circle-dollar') + '<span><b>Items total</b> ' + money(sub) + '</span></div></div>' +
+        '<div class="acts">' + act('check-circle', 'Save order', 'id="p-save"', 'main', 'h') + '</div>';
       $('#p-out').innerHTML = out;
       $('#p-save').addEventListener('click', function(){ addOrder(o); toast('Order saved'); go('detail', o.id); });
     }
@@ -298,31 +371,31 @@
 
   /* ---------- order detail ---------- */
   function viewDetail(){
-    var o = db.orders.filter(function(x){ return x.id === current; })[0], v = $('[data-view=detail]');
-    if (!o) { v.innerHTML = '<p class="empty">Order not found.</p>'; return; }
+    var o = find(current), v = $('[data-view=detail]');
+    if (!o) { v.innerHTML = '<div class="calm panel">' + I('tray') + '<p>Order not found.</p></div>'; return; }
     var cats = {}; MENU.forEach(function(m){ (cats[m.cat] = cats[m.cat] || []).push(m); });
     var opts = '<option value="">Custom item</option>' + Object.keys(cats).map(function(c){ return '<optgroup label="' + esc(c) + '">' + cats[c].map(function(m){ return '<option value="' + m.id + '">' + esc(m.n) + ' (' + money(m.p) + ')</option>'; }).join('') + '</optgroup>'; }).join('');
-    var idx = STATUSES.map(function(s){ return s[0]; }).indexOf(o.status);
-    var h = '<div class="dhead"><button class="b b-ghost b-sm" data-go="orders">&larr; Orders</button><h2>' + esc(o.name || 'New order') + ' <span class="small muted" style="font-family:Poppins">#' + o.no + '</span></h2>' +
-      '<button class="b b-dark b-sm" data-invoice="' + o.id + '">Invoice</button>' +
-      (o.phone ? '<a class="b b-wa b-sm" href="' + waLink(o.phone) + '" target="_blank" rel="noopener">Open chat</a>' : '') + '</div>';
+    var h = '<div class="ph dh">' + ib('arrow-left', 'Back to orders', 'data-go="orders"') + '<div class="ph-t"><p class="eyebrow">Order #' + o.no + (o.source === 'website' ? ' · from the website' : '') + ' · added ' + new Date(o.created).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + '</p><h2>' + esc(o.name || 'New order') + '</h2></div>' +
+      '<div class="ph-acts">' + (o.phone ? actA('whatsapp-logo', 'Chat', waLink(o.phone), 'wa') : '') + act('receipt', 'Invoice', 'data-invoice="' + o.id + '"', 'berry') + act('trash', 'Delete', 'id="del-order"', 'red') + '</div></div>';
+    if (o.status === 'new' || o.status === 'inquiry' || o.status === 'hold') h += '<div class="decide"><div class="decide-t">' + I('bell') + '<div><b>' + (o.status === 'new' ? 'New order to review' : 'Still deciding on this one') + '</b><span>Tap a choice, then send the message that comes up below.</span></div></div>' +
+      '<div class="decide-acts">' + DECIDE.map(function(d){ return act(d[1], d[0] === 'inquiry' ? 'Ask for info' : d[0] === 'hold' ? 'Put on hold' : d[2], 'data-st="' + d[0] + '"', d[3], 'lg' + (o.status === d[0] ? ' on' : '')); }).join('') + '</div></div>';
     var pi = PIPE.indexOf(o.status);
-    if (o.status === 'new' || o.status === 'inquiry' || o.status === 'hold') h += '<div class="decide"><span>Decide:</span><button class="b b-main b-sm" data-st="approved">Approve</button><button class="b b-sm" data-st="inquiry">Need more info</button><button class="b b-sm" data-st="hold">Put on hold</button><button class="b b-danger b-sm" data-st="declined">Decline</button></div>';
-    h += '<div class="steps">' + PIPE.map(function(k, i){ return '<button data-st="' + k + '" class="' + (k === o.status ? 'on' : (pi > -1 && i < pi ? 'past' : '')) + '">' + ST[k] + '</button>'; }).join('') +
-      '<span class="steps-sep"></span>' + SIDE.map(function(k){ return '<button data-st="' + k + '" class="side' + (k === o.status ? ' on' : '') + '">' + ST[k] + '</button>'; }).join('') + '</div>';
-    if (o.date && o.date < addDays(todayISO(), 3) && o.status === 'new') h += '<p class="warn" style="margin-bottom:12px">This is inside 3 days\' notice. Add a rush fee if you\'re taking it.</p>';
-    h += '<div class="grid2"><div class="card"><h3>Customer</h3><div class="grid2">' +
+    h += '<div class="panel stepper-wrap"><div class="stepper">' + PIPE.map(function(k, i){ var cls = k === o.status ? ' on' : pi > -1 && i < pi ? ' past' : '';
+        return '<button type="button" data-st="' + k + '" class="stp' + cls + '"><span>' + I(STI[k][0], cls ? 'fill' : 'duotone') + '</span><small>' + ST[k] + '</small></button>'; }).join('') + '</div>' +
+      '<div class="sidest"><span>Or mark as</span>' + SIDE.map(function(k){ return '<button type="button" data-st="' + k + '" class="sst t-' + STI[k][1] + (k === o.status ? ' on' : '') + '">' + I(STI[k][0]) + ST[k] + '</button>'; }).join('') + '</div></div>';
+    if (o.date && o.date < addDays(todayISO(), 3) && o.status === 'new') h += '<p class="warn">' + I('warning-circle') + 'This is inside 3 days\' notice. Add a rush fee if you\'re taking it.</p>';
+    h += '<div class="grid2 cards"><div class="panel">' + h3('user', 'Customer') + '<div class="grid2">' +
       fld('name', 'Name', o.name) + fld('phone', 'WhatsApp number', o.phone, 'tel') + '</div><div class="grid2" style="margin-top:10px">' +
       '<label class="f">Pickup or delivery<select data-k="method"><option' + (o.method === 'Pickup' ? ' selected' : '') + '>Pickup</option><option' + (o.method === 'Delivery' ? ' selected' : '') + '>Delivery</option></select></label>' +
       fld('date', 'Date', o.date, 'date') + '</div><div class="grid2" style="margin-top:10px">' + fld('time', 'Time', o.time) + fld('parish', 'Parish', o.parish) + '</div>' +
       '<div style="margin-top:10px">' + fld('area', 'Area or landmark', o.area) + '</div></div>' +
-      '<div class="card"><h3>Design</h3>' + fld('colours', 'Colours / theme', o.colours) + '<div style="margin-top:10px">' + fld('message', 'Message on top', o.message) + '</div>' +
+      '<div class="panel">' + h3('palette', 'Design') + fld('colours', 'Colours / theme', o.colours) + '<div style="margin-top:10px">' + fld('message', 'Message on top', o.message) + '</div>' +
       '<label class="f" style="margin-top:10px">Customer notes / allergies<textarea data-k="notes" rows="2">' + esc(o.notes) + '</textarea></label>' +
       '<label class="f" style="margin-top:10px">My private notes<textarea data-k="internal" rows="2" placeholder="Only you see this">' + esc(o.internal) + '</textarea></label></div></div>';
-    h += '<div class="card"><h3>Items &amp; price</h3><table class="it"><thead><tr><th>Item</th><th>Flavour</th><th>Qty</th><th>Price each</th><th></th></tr></thead><tbody>' +
-      o.items.map(function(it, i){ return '<tr data-i="' + i + '"><td class="nm"><input data-ik="name" value="' + esc(it.name) + '" list="menu-names"></td><td class="fl"><input data-ik="flavour" value="' + esc(it.flavour) + '" placeholder="Flavour"></td><td><input class="num" data-ik="qty" inputmode="numeric" placeholder="Qty" value="' + esc(it.qty) + '"></td><td><input class="money" data-ik="price" inputmode="decimal" placeholder="$ each" value="' + esc(it.price) + '"></td><td><button class="x" data-del="' + i + '" aria-label="Remove">&times;</button></td></tr>'; }).join('') +
+    h += '<div class="panel">' + h3('cake', 'Items &amp; price') + '<table class="it"><thead><tr><th>Item</th><th>Flavour</th><th>Qty</th><th>Price each</th><th></th></tr></thead><tbody>' +
+      o.items.map(function(it, i){ return '<tr data-i="' + i + '"><td class="nm"><input data-ik="name" value="' + esc(it.name) + '" list="menu-names" aria-label="Item"></td><td class="fl"><input data-ik="flavour" value="' + esc(it.flavour) + '" placeholder="Flavour" aria-label="Flavour"></td><td><input class="num" data-ik="qty" inputmode="numeric" placeholder="Qty" value="' + esc(it.qty) + '" aria-label="Quantity"></td><td><input class="money" data-ik="price" inputmode="decimal" placeholder="$ each" value="' + esc(it.price) + '" aria-label="Price each"></td><td>' + ib('trash', 'Remove item', 'data-del="' + i + '"', 'red') + '</td></tr>'; }).join('') +
       '</tbody></table><datalist id="menu-names">' + MENU.map(function(m){ return '<option value="' + esc(m.n) + '">'; }).join('') + '</datalist>' +
-      '<div class="row" style="margin-top:10px"><select class="in" id="add-item" style="max-width:340px">' + opts + '</select><button class="b b-sm" id="add-btn">+ Add item</button></div>' +
+      '<div class="additem"><select class="in" id="add-item" aria-label="Item to add">' + opts + '</select>' + act('plus', 'Add item', 'id="add-btn"', 'pink', 'h') + '</div>' +
       '<div class="totals"><div><span>Items</span><b>' + money(subtotal(o)) + '</b></div>' +
       '<div><span>Delivery fee</span><input data-k="deliveryFee" inputmode="decimal" value="' + esc(o.deliveryFee) + '" placeholder="0.00"></div>' +
       '<div><span>Rush fee</span><input data-k="rushFee" inputmode="decimal" value="' + esc(o.rushFee) + '" placeholder="0.00"></div>' +
@@ -332,25 +405,32 @@
       '<div><span>Paid so far</span><input data-k="paid" inputmode="decimal" value="' + esc(o.paid) + '" placeholder="0.00"></div>' +
       '<div><span>Balance</span><b class="' + (balance(o) > 0 ? 'bad' : 'good') + '">' + money(Math.max(0, balance(o))) + '</b></div></div>';
     var oc = orderCost(o), prof = total(o) - num(o.deliveryFee) - oc.cost;
-    h += '<div class="profit"><div><small>Ingredient cost</small><b>' + (oc.known ? money(oc.cost) : '&ndash;') + '</b></div><div class="' + (prof >= 0 ? 'good' : 'bad') + '"><small>Profit</small><b>' + (oc.known ? money(prof) : '&ndash;') + '</b></div><div><small>Margin</small><b>' + (oc.known && total(o) ? Math.round(prof / (total(o) - num(o.deliveryFee) || 1) * 100) + '%' : '&ndash;') + '</b></div></div>' +
-      (oc.unknown ? '<p class="small muted" style="margin-top:6px">' + oc.unknown + ' item(s) have no recipe yet, so their cost isn\'t counted. Add them in <a href="#" data-go="costs">Recipes &amp; costs</a>.</p>' : '') + '</div>';
-    var msgs = [['Approve &amp; ask for deposit', msgConfirm(o)], ['Deposit received', msgDeposit(o)], ['Order ready', msgReady(o)], ['Need more info', msgInquiry(o)], ['On hold', msgHold(o)], ['Decline', msgDecline(o)]];
-    h += '<div class="card"><h3>Messages to send</h3><div class="row" id="msg-tabs" style="margin-bottom:10px">' + msgs.map(function(m, i){ return '<button class="b b-sm' + (i === 0 ? ' b-dark' : '') + '" data-m="' + i + '">' + m[0] + '</button>'; }).join('') + '</div>' +
-      '<div class="msgbox" id="msg-text"></div><div class="row" style="margin-top:10px"><button class="b b-main" id="m-copy">Copy message</button>' + (o.phone ? '<a class="b b-wa" id="m-wa" target="_blank" rel="noopener">Send on WhatsApp</a>' : '') + '</div></div>';
-    if (o.raw) h += '<details class="card"><summary style="cursor:pointer;font-weight:600;color:var(--berry)">Original WhatsApp message</summary><div class="msgbox" style="margin-top:10px">' + esc(o.raw) + '</div></details>';
-    h += '<div class="row" style="margin-top:14px;justify-content:space-between"><button class="b b-danger b-sm" id="del-order">Delete order</button><span class="small muted">Added ' + new Date(o.created).toLocaleString('en-GB') + '</span></div>';
+    h += '<div class="profit"><div>' + I('basket') + '<small>Ingredients</small><b>' + (oc.known ? money(oc.cost) : '&ndash;') + '</b></div><div class="' + (prof >= 0 ? 'good' : 'bad') + '">' + I('piggy-bank') + '<small>Profit</small><b>' + (oc.known ? money(prof) : '&ndash;') + '</b></div><div>' + I('chart-line-up') + '<small>Margin</small><b>' + (oc.known && total(o) ? Math.round(prof / (total(o) - num(o.deliveryFee) || 1) * 100) + '%' : '&ndash;') + '</b></div></div>' +
+      (oc.unknown ? '<p class="small muted" style="margin-top:8px">' + oc.unknown + ' item(s) have no recipe yet, so their cost isn\'t counted. Add them in <a href="#" data-go="costs">Recipes &amp; costs</a>.</p>' : '') + '</div>';
+    var msgs = [['Approve', 'check-circle', 'green', msgConfirm(o)], ['Deposit in', 'coins', 'green', msgDeposit(o)], ['Ready', 'package', 'violet', msgReady(o)], ['Ask', 'question', 'teal', msgInquiry(o)], ['Hold', 'pause-circle', 'plum', msgHold(o)], ['Decline', 'x-circle', 'red', msgDecline(o)]];
+    h += '<section class="panel" id="msg-card">' + h3('chat-circle-dots', 'Message to send') + '<div class="mtabs">' + msgs.map(function(m, i){ return act(m[1], m[0], 'data-m="' + i + '"', m[2], 'sm'); }).join('') + '</div>' +
+      '<div class="msgbox" id="msg-text"></div><div class="acts">' + act('copy', 'Copy', 'id="m-copy"', 'pink', 'h') + (o.phone ? actA('whatsapp-logo', 'Send on WhatsApp', '#', 'wa', 'h', 'id="m-wa"') : '') + '</div></section>';
+    if (o.raw) h += '<details class="panel raw"><summary>' + I('chat-circle-dots') + 'Original WhatsApp message</summary><div class="msgbox" style="margin-top:10px">' + esc(o.raw) + '</div></details>';
     v.innerHTML = h;
-    function setMsg(i){ $('#msg-text').textContent = msgs[i][1]; $$('[data-m]').forEach(function(b){ b.classList.toggle('b-dark', +b.getAttribute('data-m') === i); }); var a = $('#m-wa'); if (a) a.href = waLink(o.phone, msgs[i][1]); setMsg.i = i; }
-    setMsg(o.status === 'deposit' || o.status === 'baking' ? 1 : o.status === 'ready' ? 2 : o.status === 'inquiry' ? 3 : o.status === 'hold' ? 4 : o.status === 'declined' ? 5 : 0);
+    function setMsg(i){ $('#msg-text').textContent = msgs[i][3]; $$('[data-m]').forEach(function(b){ b.classList.toggle('on', +b.getAttribute('data-m') === i); }); var a = $('#m-wa'); if (a) a.href = waLink(o.phone, msgs[i][3]); }
+    setMsg(o.status === 'deposit' || o.status === 'baking' ? 1 : o.status === 'ready' || o.status === 'done' ? 2 : o.status === 'inquiry' ? 3 : o.status === 'hold' ? 4 : o.status === 'declined' ? 5 : 0);
     $$('[data-m]', v).forEach(function(b){ b.addEventListener('click', function(){ setMsg(+b.getAttribute('data-m')); }); });
     $('#m-copy').addEventListener('click', function(){ copy($('#msg-text').textContent); });
-    $$('[data-st]', v).forEach(function(b){ b.addEventListener('click', function(){ o.status = b.getAttribute('data-st'); if (o.status === 'deposit' && !num(o.paid)) o.paid = depositDue(o); save(); viewDetail(); toast('Marked as ' + ST[o.status]); }); });
+    $$('[data-st]', v).forEach(function(b){ b.addEventListener('click', function(){
+      var fromDecide = !!b.closest('.decide');
+      o.status = b.getAttribute('data-st'); if (o.status === 'deposit' && !num(o.paid)) o.paid = depositDue(o); save(); viewDetail(); badges();
+      toast('Marked as ' + ST[o.status]);
+      if (fromDecide) setTimeout(function(){ var m = $('#msg-card'); if (m) m.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
+    }); });
     $$('[data-k]', v).forEach(function(el){ el.addEventListener('change', function(){ o[el.getAttribute('data-k')] = el.value; save(); viewDetail(); }); });
     $$('[data-ik]', v).forEach(function(el){ el.addEventListener('change', function(){ var it = o.items[+el.closest('tr').getAttribute('data-i')], k = el.getAttribute('data-ik'); it[k] = el.value; if (k === 'name') { var m = menuFind(el.value); it.menuId = m ? m.id : ''; if (m && !num(it.price)) it.price = m.p; } save(); viewDetail(); }); });
     $$('[data-del]', v).forEach(function(b){ b.addEventListener('click', function(){ o.items.splice(+b.getAttribute('data-del'), 1); save(); viewDetail(); }); });
     $('#add-btn').addEventListener('click', function(){ var id = $('#add-item').value, m = MENU.filter(function(x){ return x.id === id; })[0]; o.items.push(m ? { name: m.n, menuId: m.id, flavour: '', qty: 1, price: m.p } : { name: '', menuId: '', flavour: '', qty: 1, price: '' }); save(); viewDetail(); });
-    $('#del-order').addEventListener('click', function(){ if (confirmDel()) { db.orders = db.orders.filter(function(x){ return x !== o; }); save(); go('orders'); toast('Order deleted'); } });
-    function confirmDel(){ var b = $('#del-order'); if (b.dataset.sure) return true; b.dataset.sure = '1'; b.textContent = 'Tap again to delete'; setTimeout(function(){ if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Delete order'; } }, 3000); return false; }
+    $('#del-order').addEventListener('click', function(){
+      var b = $('#del-order');
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.classList.add('sure'); b.querySelector('b').textContent = 'Tap again'; setTimeout(function(){ if (b.isConnected) { delete b.dataset.sure; b.classList.remove('sure'); b.querySelector('b').textContent = 'Delete'; } }, 3000); return; }
+      db.orders = db.orders.filter(function(x){ return x !== o; }); save(); go('orders'); toast('Order deleted');
+    });
   }
   function fld(k, label, val, type){ return '<label class="f">' + label + '<input data-k="' + k + '" type="' + (type || 'text') + '" value="' + esc(val) + '"' + (type === 'tel' ? ' inputmode="tel"' : '') + '></label>'; }
 
@@ -358,10 +438,12 @@
   function invNo(o){ if (!o.invoiceNo) { db.invSeq = (db.invSeq || 0) + 1; o.invoiceNo = 'DP-' + String(db.invSeq).padStart(4, '0'); o.invoiceDate = o.invoiceDate || todayISO(); save(); } return o.invoiceNo; }
   function viewInvoices(){
     var v = $('[data-view=invoices]'), list = db.orders.slice().sort(function(a, b){ return (b.date || '').localeCompare(a.date || ''); });
-    var h = '<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Invoices</h2><button class="b b-main" id="inv-new">+ New invoice</button></div>' +
-      '<p class="small muted" style="margin-bottom:12px">Pick an order to make its invoice, or start a new one for something that didn\'t come through WhatsApp.</p>';
-    if (!list.length) h += '<p class="empty">No orders yet.</p>';
-    else h += '<div class="olist">' + list.map(function(o){ return '<div class="inv-row"><div><b>' + esc(o.name || 'No name') + '</b> <span class="pill st-' + o.status + '">' + ST[o.status] + '</span><br><span class="small muted">' + (o.invoiceNo ? o.invoiceNo + ' &middot; ' : '') + esc(niceDate(o.date)) + ' &middot; ' + money(total(o)) + '</span></div><button class="b b-sm b-dark" data-invoice="' + o.id + '">' + (o.invoiceNo ? 'Open invoice' : 'Make invoice') + '</button></div>'; }).join('') + '</div>';
+    var h = head('Invoices', 'Make one from an order, or start fresh', act('file-plus', 'New invoice', 'id="inv-new"', 'main'));
+    if (!list.length) h += '<div class="calm panel">' + I('receipt') + '<p>No orders yet.</p></div>';
+    else h += '<div class="olist">' + list.map(function(o){ return '<div class="orow inv" role="button" tabindex="0" data-invoice="' + o.id + '"><span class="odate">' + I(o.invoiceNo ? 'receipt' : 'file-plus') + '<small>' + (o.invoiceNo ? o.invoiceNo.replace('DP-', '#') : 'New') + '</small></span>' +
+      '<span class="omain"><span class="oname">' + esc(o.name || 'No name') + '</span>' + badge(o.status) + '<span class="osum">' + esc(niceDate(o.date)) + ' · ' + esc(summary(o)) + '</span></span>' +
+      '<span class="oright"><b>' + money(total(o)) + '</b><small>' + paidText(o) + '</small></span>' +
+      '<span class="oacts">' + ib(o.invoiceNo ? 'receipt' : 'file-plus', o.invoiceNo ? 'Open invoice' : 'Make invoice', 'data-invoice="' + o.id + '"', 'berry') + '</span></div>'; }).join('') + '</div>';
     v.innerHTML = h;
     $('#inv-new').addEventListener('click', function(){ var o = newOrder(); o.status = 'approved'; o.invoiceOnly = true; addOrder(o); go('invoice', o.id); });
   }
@@ -392,12 +474,11 @@
   }
   function viewInvoice(){
     var o = db.orders.filter(function(x){ return x.id === current; })[0], v = $('[data-view=invoice]');
-    if (!o) { v.innerHTML = '<p class="empty">Order not found.</p>'; return; }
+    if (!o) { v.innerHTML = '<div class="calm panel">' + I('tray') + '<p>Order not found.</p></div>'; return; }
     invNo(o); if (!o.invoiceDate) o.invoiceDate = todayISO();
     var pop = ['6-inch-heart-cake', '6-inch-circle-cake', '4-inch-cake', '12-cupcakes', '8-inch-cheesecake', 'cookie-cake-chocolate-chip'].map(function(id){ return MENU.filter(function(m){ return m.id === id; })[0]; }).filter(Boolean);
     v.innerHTML = '<div class="ie no-print">' +
-      '<div class="row" style="justify-content:space-between;margin-bottom:6px"><button class="b b-ghost b-sm" id="ie-back">&larr; ' + (o.invoiceOnly ? 'Invoices' : 'Back to order') + '</button><span class="small muted">Invoice ' + o.invoiceNo + '</span></div>' +
-      '<h2>Make an invoice</h2>' +
+      '<div class="ph dh">' + ib('arrow-left', o.invoiceOnly ? 'Back to invoices' : 'Back to order', 'id="ie-back"') + '<div class="ph-t"><p class="eyebrow">Invoice ' + o.invoiceNo + '</p><h2>Make an invoice</h2></div></div>' +
       '<div class="ie-step"><span class="ie-n">1</span><h3>Who is it for?</h3></div>' +
       '<div class="grid2"><label class="f">Customer name<input data-iv="name" value="' + esc(o.name) + '" placeholder="e.g. Kayla Brathwaite"></label><label class="f">WhatsApp number<input data-iv="phone" inputmode="tel" value="' + esc(o.phone) + '" placeholder="246 555 1234"></label></div>' +
       '<div class="ie-step"><span class="ie-n">2</span><h3>When?</h3></div>' +
@@ -405,9 +486,9 @@
       '<div class="grid3" style="margin-top:10px"><label class="f">Date<input data-iv="date" type="date" value="' + esc(o.date) + '"></label><label class="f">Time<input data-iv="time" value="' + esc(o.time) + '" placeholder="e.g. 2:00 PM"></label>' +
       '<label class="f" id="ie-parish"' + (o.method === 'Delivery' ? '' : ' hidden') + '>Parish<input data-iv="parish" value="' + esc(o.parish) + '" placeholder="e.g. St. Michael"></label></div>' +
       '<div class="ie-step"><span class="ie-n">3</span><h3>What did they order?</h3></div>' +
-      '<div class="ie-add"><input class="in" id="ie-search" list="ie-menu" placeholder="Type to search the menu, e.g. heart cake"><button class="b b-main" id="ie-addbtn">Add</button></div>' +
+      '<div class="ie-add"><input class="in" id="ie-search" list="ie-menu" placeholder="Type to search the menu, e.g. heart cake">' + ib('plus', 'Add to invoice', 'id="ie-addbtn"', 'main') + '</div>' +
       '<datalist id="ie-menu">' + MENU.map(function(m){ return '<option value="' + esc(m.n) + '">' + money(m.p) + '</option>'; }).join('') + '</datalist>' +
-      '<div class="ie-quick">' + pop.map(function(m){ return '<button type="button" class="chip" data-q="' + m.id + '">+ ' + esc(m.n) + '</button>'; }).join('') + '<button type="button" class="chip" data-q="">+ Something else</button></div>' +
+      '<div class="ie-quick">' + pop.map(function(m){ return '<button type="button" class="chip" data-q="' + m.id + '">' + I('plus', 'bold') + esc(m.n) + '</button>'; }).join('') + '<button type="button" class="chip" data-q="">' + I('plus', 'bold') + 'Something else</button></div>' +
       '<div id="ie-items"></div>' +
       '<div class="ie-step"><span class="ie-n">4</span><h3>Extras and payment</h3></div>' +
       '<div class="grid3"><label class="f">Delivery fee $<input data-iv="deliveryFee" inputmode="decimal" value="' + esc(o.deliveryFee) + '" placeholder="0.00"></label><label class="f">Rush fee $<input data-iv="rushFee" inputmode="decimal" value="' + esc(o.rushFee) + '" placeholder="0.00"></label><label class="f">Discount $<input data-iv="discount" inputmode="decimal" value="' + esc(o.discount) + '" placeholder="0.00"></label></div>' +
@@ -418,12 +499,12 @@
       '</div>' +
       '<div class="ie-preview-h no-print"><span>Preview</span><span class="small muted">This is what the customer gets</span></div>' +
       '<div id="ie-preview"></div>' +
-      '<div class="ie-bar no-print"><div class="ie-total"><small>Total</small><b id="ie-tot"></b></div><button class="b" id="ie-copy">Copy</button>' + '<a class="b b-wa" id="ie-wa" target="_blank" rel="noopener">WhatsApp</a><button class="b b-main" id="ie-pdf">Save PDF</button></div>';
+      '<div class="ie-bar no-print"><div class="ie-total"><small>Total</small><b id="ie-tot"></b></div>' + act('copy', 'Copy', 'id="ie-copy"', 'pink', 'sm') + actA('whatsapp-logo', 'WhatsApp', '#', 'wa', 'sm', 'id="ie-wa"') + act('file-pdf', 'Save PDF', 'id="ie-pdf"', 'main', 'sm') + '</div>';
     function items(){
       var box = $('#ie-items');
-      box.innerHTML = o.items.length ? o.items.map(function(it, i){ return '<div class="ie-item" data-i="' + i + '"><div class="ie-item-top"><input class="in ie-name" data-ik="name" value="' + esc(it.name) + '" placeholder="Item name"><button class="x" data-del="' + i + '" aria-label="Remove">&times;</button></div>' +
+      box.innerHTML = o.items.length ? o.items.map(function(it, i){ return '<div class="ie-item" data-i="' + i + '"><div class="ie-item-top"><input class="in ie-name" data-ik="name" value="' + esc(it.name) + '" placeholder="Item name">' + ib('trash', 'Remove item', 'data-del="' + i + '"', 'red') + '</div>' +
         '<div class="ie-item-row"><input class="in" data-ik="flavour" value="' + esc(it.flavour) + '" placeholder="Flavour (optional)"><div class="qty"><button type="button" data-qd="-1">&minus;</button><span>' + num(it.qty) + '</span><button type="button" data-qd="1">+</button></div><label class="ie-price">$<input data-ik="price" inputmode="decimal" value="' + esc(it.price) + '" placeholder="0.00"></label></div></div>'; }).join('')
-        : '<p class="empty" style="padding:16px">No items yet. Search the menu or tap a quick button above.</p>';
+        : '<div class="calm sm">' + I('cake') + '<p>No items yet. Search the menu or tap a quick button above.</p></div>';
       $$('[data-ik]', box).forEach(function(el){ el.addEventListener('input', function(){ var it = o.items[+el.closest('[data-i]').getAttribute('data-i')], k = el.getAttribute('data-ik'); it[k] = el.value; if (k === 'name') { var m = menuFind(el.value); it.menuId = m ? m.id : ''; } save(); preview(); }); });
       $$('[data-qd]', box).forEach(function(b){ b.addEventListener('click', function(){ var it = o.items[+b.closest('[data-i]').getAttribute('data-i')]; it.qty = Math.max(1, num(it.qty) + +b.getAttribute('data-qd')); save(); items(); preview(); }); });
       $$('[data-del]', box).forEach(function(b){ b.addEventListener('click', function(){ o.items.splice(+b.getAttribute('data-del'), 1); save(); items(); preview(); }); });
@@ -453,13 +534,13 @@
   /* ---------- recipes & costs ---------- */
   function viewCosts(){
     var v = $('[data-view=costs]');
-    var h = '<h2>Recipes &amp; costs</h2><div class="card"><h3>1. Ingredient prices</h3><p class="small muted">Type what you pay for each pack and how big the pack is. The cost per gram or per egg works itself out.</p>' +
+    var h = head('Recipes &amp; costs', 'What each item costs you to make') + '<div class="panel">' + h3('currency-circle-dollar', 'Ingredient prices') + '<p class="small muted">Type what you pay for each pack and how big the pack is. The cost per gram or per egg works itself out.</p>' +
       '<div class="ing-row head"><span>Ingredient</span><span>Pack size</span><span>Unit</span><span>Pack price ($)</span><span>Cost per unit</span><span></span></div>' +
       db.ingredients.map(function(g, i){ var c = ingCPU(g), b = TO_BASE[g.unit] || ['each', 1];
-        return '<div class="ing-row" data-g="' + i + '"><input data-gk="name" value="' + esc(g.name) + '"><input data-gk="size" inputmode="decimal" value="' + esc(g.size) + '"><select data-gk="unit">' + UNITS.map(function(u){ return '<option' + (u === g.unit ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select><input data-gk="price" inputmode="decimal" placeholder="0.00" value="' + esc(g.price) + '"><span class="cpu">' + (c === null ? '&ndash;' : '$' + (c < 0.1 ? c.toFixed(4) : c.toFixed(2)) + '/' + b[0]) + '</span><button class="x" data-gdel="' + i + '" aria-label="Remove">&times;</button></div>'; }).join('') +
-      '<button class="b b-sm" id="g-add" style="margin-top:10px">+ Add ingredient</button></div>';
+        return '<div class="ing-row" data-g="' + i + '"><input data-gk="name" value="' + esc(g.name) + '"><input data-gk="size" inputmode="decimal" value="' + esc(g.size) + '"><select data-gk="unit">' + UNITS.map(function(u){ return '<option' + (u === g.unit ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select><input data-gk="price" inputmode="decimal" placeholder="0.00" value="' + esc(g.price) + '"><span class="cpu">' + (c === null ? '&ndash;' : '$' + (c < 0.1 ? c.toFixed(4) : c.toFixed(2)) + '/' + b[0]) + '</span>' + ib('trash', 'Remove ingredient', 'data-gdel="' + i + '"', 'red') + '</div>'; }).join('') +
+      '<div class="acts">' + act('plus', 'Add ingredient', 'id="g-add"', 'pink', 'h') + '</div></div>';
     var byCat = {}; MENU.forEach(function(m){ (byCat[m.cat] = byCat[m.cat] || []).push(m); });
-    h += '<div class="card"><h3>2. What goes into each item</h3><p class="small muted">Open an item and add its ingredients. "Makes" is how many of that item the amounts make (e.g. a batch that makes 12 cupcakes). Add packaging like boxes and boards as "Extra cost".</p>';
+    h += '<div class="panel">' + h3('chef-hat', 'What goes into each item') + '<p class="small muted">Open an item and add its ingredients. "Makes" is how many of that item the amounts make (e.g. a batch that makes 12 cupcakes). Add packaging like boxes and boards as "Extra cost".</p>';
     Object.keys(byCat).forEach(function(c){
       h += '<div class="cat-h">' + esc(c) + '</div><div class="rec-list">';
       byCat[c].forEach(function(m){
@@ -467,8 +548,8 @@
         var mg = rc ? Math.round((m.p - rc.cost) / m.p * 100) : null;
         h += '<details class="rec" data-r="' + m.id + '"' + (viewCosts.open === m.id ? ' open' : '') + '><summary><b>' + esc(m.n) + '</b><span class="c">Sells ' + money(m.p) + '<br>' + (rc ? 'Costs ' + money(rc.cost) + (rc.missing ? ' *' : '') : 'No recipe yet') + '</span><span class="m ' + (mg === null ? 'muted' : mg >= 50 ? 'good' : mg >= 25 ? '' : 'bad') + '">' + (mg === null ? '' : mg + '%') + '</span></summary><div class="rec-body">' +
           (r.lines || []).map(function(l, i){ var g = db.ingredients.filter(function(x){ return x.id === l.ing; })[0], cpu = g ? ingCPU(g) : null, b = TO_BASE[l.unit] || ['each', 1];
-            return '<div class="rl" data-l="' + i + '"><select data-lk="ing">' + db.ingredients.map(function(x){ return '<option value="' + x.id + '"' + (x.id === l.ing ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select><input data-lk="qty" inputmode="decimal" placeholder="amount" value="' + esc(l.qty) + '"><select data-lk="unit">' + UNITS.map(function(u){ return '<option' + (u === l.unit ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select><span class="rc small muted">' + (cpu === null ? 'no price' : money(num(l.qty) * b[1] * cpu)) + '</span><button class="x" data-ldel="' + i + '">&times;</button></div>'; }).join('') +
-          '<div class="row"><button class="b b-sm" data-ladd>+ Add ingredient</button></div><div class="grid2"><label class="f">Makes (how many)<input data-rk="yield" inputmode="numeric" value="' + esc(r.yield || 1) + '"></label><label class="f">Extra cost per item (box, board, topper) $<input data-rk="extra" inputmode="decimal" placeholder="0.00" value="' + esc(r.extra) + '"></label></div>' +
+            return '<div class="rl" data-l="' + i + '"><select data-lk="ing">' + db.ingredients.map(function(x){ return '<option value="' + x.id + '"' + (x.id === l.ing ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select><input data-lk="qty" inputmode="decimal" placeholder="amount" value="' + esc(l.qty) + '"><select data-lk="unit">' + UNITS.map(function(u){ return '<option' + (u === l.unit ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select><span class="rc small muted">' + (cpu === null ? 'no price' : money(num(l.qty) * b[1] * cpu)) + '</span>' + ib('trash', 'Remove', 'data-ldel="' + i + '"', 'red') + '</div>'; }).join('') +
+          '<div class="row">' + act('plus', 'Add ingredient', 'data-ladd', 'pink', 'h') + '</div><div class="grid2"><label class="f">Makes (how many)<input data-rk="yield" inputmode="numeric" value="' + esc(r.yield || 1) + '"></label><label class="f">Extra cost per item (box, board, topper) $<input data-rk="extra" inputmode="decimal" placeholder="0.00" value="' + esc(r.extra) + '"></label></div>' +
           (rc && rc.missing ? '<p class="small warn">* Some ingredients have no price yet, so this cost is too low.</p>' : '') + '</div></details>';
       });
       h += '</div>';
@@ -498,10 +579,10 @@
     var rows = Object.keys(need).map(function(k){ var n = need[k], gb = TO_BASE[n.g.unit] || ['each', 1], packs = num(n.g.size) ? n.amt / (num(n.g.size) * gb[1]) : 0, cpu = ingCPU(n.g);
       var amt = n.base === 'g' && n.amt >= 1000 ? (n.amt / 1000).toFixed(2) + ' kg' : n.base === 'ml' && n.amt >= 1000 ? (n.amt / 1000).toFixed(2) + ' L' : Math.ceil(n.amt) + ' ' + n.base;
       return '<tr><td>' + esc(n.g.name) + '</td><td>' + amt + '</td><td>' + (packs ? Math.ceil(packs * 10) / 10 + ' pack' + (packs > 1 ? 's' : '') : '&ndash;') + '</td><td>' + (cpu === null ? '&ndash;' : money(n.amt * cpu)) + '</td></tr>'; });
-    var h = '<h2>Shopping list</h2><div class="card"><div class="grid2"><label class="f">From<input type="date" id="s-from" value="' + from + '"></label><label class="f">To<input type="date" id="s-to" value="' + to + '"></label></div>' +
+    var h = head('Shopping list', 'Everything you need for upcoming orders') + '<div class="panel">' + h3('calendar-dots', 'Which dates') + '<div class="grid2"><label class="f">From<input type="date" id="s-from" value="' + from + '"></label><label class="f">To<input type="date" id="s-to" value="' + to + '"></label></div>' +
       '<p class="small muted" style="margin-top:8px">Counts approved, deposit-paid and baking orders in these dates: <b>' + os.length + ' order' + (os.length === 1 ? '' : 's') + '</b>.</p></div>';
-    h += '<div class="card"><h3>What you need</h3>' + (rows.length ? '<table class="it"><thead><tr><th>Ingredient</th><th>Amount</th><th>Packs</th><th>Cost</th></tr></thead><tbody>' + rows.join('') + '</tbody></table><div class="row" style="margin-top:12px"><button class="b b-main" id="s-copy">Copy list</button></div>' : '<p class="empty">Nothing to buy yet. Add recipes in <b>Recipes &amp; costs</b> and approve some orders.</p>') + '</div>';
-    var nr = Object.keys(noRecipe); if (nr.length) h += '<p class="warn" style="margin-top:12px">No recipe yet for: ' + nr.map(function(n){ return esc(noRecipe[n] + ' x ' + n); }).join(', ') + '. These aren\'t in the list.</p>';
+    h += '<div class="panel">' + h3('basket', 'What you need') + '' + (rows.length ? '<table class="it"><thead><tr><th>Ingredient</th><th>Amount</th><th>Packs</th><th>Cost</th></tr></thead><tbody>' + rows.join('') + '</tbody></table><div class="acts">' + act('copy', 'Copy list', 'id="s-copy"', 'main', 'h') + '</div>' : '<div class="calm sm">' + I('basket') + '<p>Nothing to buy yet. Add recipes in Recipes &amp; costs and approve some orders.</p></div>') + '</div>';
+    var nr = Object.keys(noRecipe); if (nr.length) h += '<p class="warn">' + I('warning-circle') + 'No recipe yet for: ' + nr.map(function(n){ return esc(noRecipe[n] + ' x ' + n); }).join(', ') + '. These aren\'t in the list.</p>';
     v.innerHTML = h;
     $('#s-from').addEventListener('change', function(e){ viewShop.from = e.target.value; viewShop(); });
     $('#s-to').addEventListener('change', function(e){ viewShop.to = e.target.value; viewShop(); });
@@ -511,9 +592,9 @@
   /* ---------- settings ---------- */
   function viewSettings(){
     var v = $('[data-view=settings]');
-    v.innerHTML = '<h2>Settings</h2><div class="card"><h3>Payments</h3><div class="grid2"><label class="f">CIBC First Pay number<input id="set-fp" value="' + esc(db.settings.firstPay) + '"></label><label class="f">Deposit %<input id="set-dep" inputmode="numeric" value="' + esc(db.settings.deposit) + '"></label></div></div>' +
-      '<div class="card"><h3>Backup</h3><p class="small muted">Your orders are saved online and show up on any phone or laptop you log in on. You can still download a copy to keep for your records.</p><div class="row"><button class="b b-main" id="bk-down">Download backup</button><label class="b">Restore from backup<input type="file" id="bk-up" accept=".json,application/json" hidden></label></div></div>' +
-      '<div class="card"><h3>Change PIN</h3><div class="grid2"><label class="f">New 6-number PIN<input id="pin-new" type="password" inputmode="numeric" maxlength="6"></label><label class="f">Type it again<input id="pin-new2" type="password" inputmode="numeric" maxlength="6"></label></div><div class="row" style="margin-top:10px"><button class="b b-main" id="pin-save">Save new PIN</button></div></div>' +
+    v.innerHTML = head('Settings') + '<div class="panel">' + h3('wallet', 'Payments') + '<div class="grid2"><label class="f">CIBC First Pay number<input id="set-fp" value="' + esc(db.settings.firstPay) + '"></label><label class="f">Deposit %<input id="set-dep" inputmode="numeric" value="' + esc(db.settings.deposit) + '"></label></div></div>' +
+      '<div class="panel">' + h3('cloud-check', 'Backup') + '<p class="small muted">Your orders are saved online and show up on any phone or laptop you log in on. You can still download a copy to keep for your records.</p><div class="acts">' + act('download-simple', 'Download backup', 'id="bk-down"', 'main', 'h') + '<label class="act h t-pink"><span class="act-i">' + I('upload-simple') + '</span><b>Restore from backup</b><input type="file" id="bk-up" accept=".json,application/json" hidden></label></div></div>' +
+      '<div class="panel">' + h3('key', 'Change PIN') + '<div class="grid2"><label class="f">New 6-number PIN<input id="pin-new" type="password" inputmode="numeric" maxlength="6"></label><label class="f">Type it again<input id="pin-new2" type="password" inputmode="numeric" maxlength="6"></label></div><div class="acts">' + act('key', 'Save new PIN', 'id="pin-save"', 'main', 'h') + '</div></div>' +
       '<p class="small muted" style="margin-top:14px">' + db.orders.length + ' orders · ' + db.ingredients.length + ' ingredients · ' + Object.keys(db.recipes).length + ' recipes saved online.</p>';
     $('#set-fp').addEventListener('change', function(e){ db.settings.firstPay = e.target.value; save(); toast('Saved'); });
     $('#set-dep').addEventListener('change', function(e){ db.settings.deposit = num(e.target.value) || 50; save(); toast('Saved'); });
