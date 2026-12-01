@@ -313,39 +313,91 @@
     if (!list.length) h += '<p class="empty">No orders yet.</p>';
     else h += '<div class="olist">' + list.map(function(o){ return '<div class="inv-row"><div><b>' + esc(o.name || 'No name') + '</b> <span class="pill st-' + o.status + '">' + ST[o.status] + '</span><br><span class="small muted">' + (o.invoiceNo ? o.invoiceNo + ' &middot; ' : '') + esc(niceDate(o.date)) + ' &middot; ' + money(total(o)) + '</span></div><button class="b b-sm b-dark" data-invoice="' + o.id + '">' + (o.invoiceNo ? 'Open invoice' : 'Make invoice') + '</button></div>'; }).join('') + '</div>';
     v.innerHTML = h;
-    $('#inv-new').addEventListener('click', function(){ var o = newOrder(); o.status = 'approved'; addOrder(o); go('detail', o.id); toast('Fill in the customer and items, then tap Invoice'); });
+    $('#inv-new').addEventListener('click', function(){ var o = newOrder(); o.status = 'approved'; o.invoiceOnly = true; addOrder(o); go('invoice', o.id); });
   }
-  function viewInvoice(){
-    var o = db.orders.filter(function(x){ return x.id === current; })[0], v = $('[data-view=invoice]');
-    if (!o) { v.innerHTML = '<p class="empty">Order not found.</p>'; return; }
+  function invoiceHTML(o){
     var no = invNo(o), paid = num(o.paid), tot = total(o), bal = Math.max(0, tot - paid);
     var stamp = paid >= tot && tot > 0 ? 'PAID' : paid > 0 ? 'DEPOSIT PAID' : 'UNPAID';
-    var rows = o.items.map(function(it){ return '<tr><td>' + esc(it.name) + (it.flavour ? '<small>' + esc(it.flavour) + '</small>' : '') + '</td><td class="r">' + num(it.qty) + '</td><td class="r">' + money(it.price) + '</td><td class="r">' + money(num(it.qty) * num(it.price)) + '</td></tr>'; }).join('');
+    var rows = o.items.map(function(it){ return '<tr><td>' + esc(it.name || 'Item') + (it.flavour ? '<small>' + esc(it.flavour) + '</small>' : '') + '</td><td class="r">' + num(it.qty) + '</td><td class="r">' + money(it.price) + '</td><td class="r">' + money(num(it.qty) * num(it.price)) + '</td></tr>'; }).join('');
     var extra = '';
     if (num(o.deliveryFee)) extra += '<div><span>Delivery' + (o.parish ? ' (' + esc(o.parish) + ')' : '') + '</span><span>' + money(o.deliveryFee) + '</span></div>';
     if (num(o.rushFee)) extra += '<div><span>Rush fee</span><span>' + money(o.rushFee) + '</span></div>';
     if (num(o.discount)) extra += '<div><span>Discount</span><span>&minus;' + money(o.discount) + '</span></div>';
-    v.innerHTML = '<div class="row no-print" style="justify-content:space-between;margin-bottom:12px"><button class="b b-ghost b-sm" data-open="' + o.id + '">&larr; Back to order</button><div class="row"><button class="b" id="inv-copy">Copy as text</button><button class="b b-main" id="inv-print">Save as PDF / Print</button></div></div>' +
-      '<div class="no-print grid2" style="margin-bottom:12px"><label class="f">Invoice date<input type="date" id="inv-date" value="' + esc(o.invoiceDate || todayISO()) + '"></label><label class="f">Note on invoice<input id="inv-note" value="' + esc(o.invoiceNote || '') + '" placeholder="e.g. Thank you for celebrating with us!"></label></div>' +
-      '<article class="invoice" id="invoice"><header class="inv-head"><img src="assets/img/logo.png" alt=""><div class="inv-title"><h1>Invoice</h1><span class="inv-stamp ' + stamp.toLowerCase().replace(/ /g, '-') + '">' + stamp + '</span></div></header>' +
+    return '<article class="invoice" id="invoice"><header class="inv-head"><img src="assets/img/logo.png" alt=""><div class="inv-title"><h1>Invoice</h1><span class="inv-stamp ' + stamp.toLowerCase().replace(/ /g, '-') + '">' + stamp + '</span></div></header>' +
       '<div class="inv-meta"><div><small>From</small><b>De\' Patisserie</b><span>Cakes &amp; desserts, Barbados</span><span>WhatsApp +1 (246) 264-4609</span><span>@depatisserie246</span></div>' +
-      '<div><small>Bill to</small><b>' + esc(o.name || '') + '</b>' + (o.phone ? '<span>' + esc(o.phone) + '</span>' : '') + (o.method === 'Delivery' && (o.area || o.parish) ? '<span>' + esc([o.area, o.parish].filter(Boolean).join(', ')) + '</span>' : '') + '</div>' +
-      '<div class="inv-nums"><div><small>Invoice no.</small><b>' + no + '</b></div><div><small>Invoice date</small><b>' + esc(niceDate(o.invoiceDate || todayISO())) + '</b></div><div><small>' + (o.method === 'Delivery' ? 'Delivery' : 'Pickup') + '</small><b>' + esc(niceDate(o.date)) + (o.time ? ', ' + esc(o.time) : '') + '</b></div></div></div>' +
-      '<table class="inv-t"><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>' + (rows || '<tr><td colspan="4" class="muted">No items yet</td></tr>') + '</tbody></table>' +
+      '<div><small>Bill to</small><b>' + esc(o.name || 'Customer name') + '</b>' + (o.phone ? '<span>' + esc(o.phone) + '</span>' : '') + (o.method === 'Delivery' && (o.area || o.parish) ? '<span>' + esc([o.area, o.parish].filter(Boolean).join(', ')) + '</span>' : '') + '</div>' +
+      '<div class="inv-nums"><div><small>Invoice no.</small><b>' + no + '</b></div><div><small>Invoice date</small><b>' + esc(niceDate(o.invoiceDate || todayISO())) + '</b></div><div><small>' + (o.method === 'Delivery' ? 'Delivery' : 'Pickup') + '</small><b>' + esc(o.date ? niceDate(o.date) : 'To be confirmed') + (o.time ? ', ' + esc(o.time) : '') + '</b></div></div></div>' +
+      '<table class="inv-t"><thead><tr><th>Item</th><th class="r">Qty</th><th class="r">Price</th><th class="r">Amount</th></tr></thead><tbody>' + (rows || '<tr><td colspan="4" class="muted">Add items above</td></tr>') + '</tbody></table>' +
       '<div class="inv-tot"><div><span>Subtotal</span><span>' + money(subtotal(o)) + '</span></div>' + extra +
       '<div class="big"><span>Total (BBD)</span><span>' + money(tot) + '</span></div><div><span>Paid</span><span>' + money(paid) + '</span></div><div class="due"><span>Balance due</span><span>' + money(bal) + '</span></div></div>' +
-      '<div class="inv-pay"><b>How to pay</b><span>CIBC First Pay: ' + esc(db.settings.firstPay) + '</span><span>Bank transfer or cash also accepted. Please send a screenshot of your payment on WhatsApp.</span>' + (bal > 0 && paid === 0 ? '<span>A ' + db.settings.deposit + '% deposit of ' + money(depositDue(o)) + ' confirms your order.</span>' : '') + '</div>' +
+      '<div class="inv-pay"><b>How to pay</b><span>CIBC First Pay: ' + esc(db.settings.firstPay) + '</span><span>Bank transfer or cash also accepted. Please send a screenshot of your payment on WhatsApp.</span>' + (bal > 0 && paid === 0 && tot > 0 ? '<span>A ' + db.settings.deposit + '% deposit of ' + money(depositDue(o)) + ' confirms your order.</span>' : '') + '</div>' +
       (o.invoiceNote ? '<p class="inv-note">' + esc(o.invoiceNote) + '</p>' : '') +
       '<footer class="inv-foot">Thank you for choosing De\' Patisserie &#9825; Made with love in Barbados</footer></article>';
-    $('#inv-print').addEventListener('click', function(){ window.print(); });
-    $('#inv-date').addEventListener('change', function(e){ o.invoiceDate = e.target.value; save(); viewInvoice(); });
-    $('#inv-note').addEventListener('change', function(e){ o.invoiceNote = e.target.value; save(); viewInvoice(); });
-    $('#inv-copy').addEventListener('click', function(){
-      var L = ["De' Patisserie - Invoice " + no, 'Date: ' + niceDate(o.invoiceDate || todayISO()), 'Bill to: ' + (o.name || ''), ''].concat(itemLines(o));
-      if (num(o.deliveryFee)) L.push('Delivery - ' + money(o.deliveryFee)); if (num(o.rushFee)) L.push('Rush fee - ' + money(o.rushFee)); if (num(o.discount)) L.push('Discount - minus ' + money(o.discount));
-      L.push('', 'Total: ' + money(tot) + ' BBD', 'Paid: ' + money(paid), 'Balance due: ' + money(bal) + ' BBD', '', 'Pay by CIBC First Pay: ' + db.settings.firstPay);
-      copy(L.join('\n'));
-    });
+  }
+  function invoiceText(o){
+    var tot = total(o), paid = num(o.paid), L = ["De' Patisserie - Invoice " + invNo(o), 'Date: ' + niceDate(o.invoiceDate || todayISO()), 'Bill to: ' + (o.name || ''), ''].concat(itemLines(o));
+    if (num(o.deliveryFee)) L.push('Delivery - ' + money(o.deliveryFee)); if (num(o.rushFee)) L.push('Rush fee - ' + money(o.rushFee)); if (num(o.discount)) L.push('Discount - minus ' + money(o.discount));
+    L.push('', 'Total: ' + money(tot) + ' BBD', 'Paid: ' + money(paid), 'Balance due: ' + money(Math.max(0, tot - paid)) + ' BBD', '', 'Pay by CIBC First Pay: ' + db.settings.firstPay, 'Thank you for choosing De\' Patisserie!');
+    return L.join('\n');
+  }
+  function viewInvoice(){
+    var o = db.orders.filter(function(x){ return x.id === current; })[0], v = $('[data-view=invoice]');
+    if (!o) { v.innerHTML = '<p class="empty">Order not found.</p>'; return; }
+    invNo(o); if (!o.invoiceDate) o.invoiceDate = todayISO();
+    var pop = ['6-inch-heart-cake', '6-inch-circle-cake', '4-inch-cake', '12-cupcakes', '8-inch-cheesecake', 'cookie-cake-chocolate-chip'].map(function(id){ return MENU.filter(function(m){ return m.id === id; })[0]; }).filter(Boolean);
+    v.innerHTML = '<div class="ie no-print">' +
+      '<div class="row" style="justify-content:space-between;margin-bottom:6px"><button class="b b-ghost b-sm" id="ie-back">&larr; ' + (o.invoiceOnly ? 'Invoices' : 'Back to order') + '</button><span class="small muted">Invoice ' + o.invoiceNo + '</span></div>' +
+      '<h2>Make an invoice</h2>' +
+      '<div class="ie-step"><span class="ie-n">1</span><h3>Who is it for?</h3></div>' +
+      '<div class="grid2"><label class="f">Customer name<input data-iv="name" value="' + esc(o.name) + '" placeholder="e.g. Kayla Brathwaite"></label><label class="f">WhatsApp number<input data-iv="phone" inputmode="tel" value="' + esc(o.phone) + '" placeholder="246 555 1234"></label></div>' +
+      '<div class="ie-step"><span class="ie-n">2</span><h3>When?</h3></div>' +
+      '<div class="seg" id="ie-method"><button type="button" data-m="Pickup" class="' + (o.method !== 'Delivery' ? 'on' : '') + '">Pickup</button><button type="button" data-m="Delivery" class="' + (o.method === 'Delivery' ? 'on' : '') + '">Delivery</button></div>' +
+      '<div class="grid3" style="margin-top:10px"><label class="f">Date<input data-iv="date" type="date" value="' + esc(o.date) + '"></label><label class="f">Time<input data-iv="time" value="' + esc(o.time) + '" placeholder="e.g. 2:00 PM"></label>' +
+      '<label class="f" id="ie-parish"' + (o.method === 'Delivery' ? '' : ' hidden') + '>Parish<input data-iv="parish" value="' + esc(o.parish) + '" placeholder="e.g. St. Michael"></label></div>' +
+      '<div class="ie-step"><span class="ie-n">3</span><h3>What did they order?</h3></div>' +
+      '<div class="ie-add"><input class="in" id="ie-search" list="ie-menu" placeholder="Type to search the menu, e.g. heart cake"><button class="b b-main" id="ie-addbtn">Add</button></div>' +
+      '<datalist id="ie-menu">' + MENU.map(function(m){ return '<option value="' + esc(m.n) + '">' + money(m.p) + '</option>'; }).join('') + '</datalist>' +
+      '<div class="ie-quick">' + pop.map(function(m){ return '<button type="button" class="chip" data-q="' + m.id + '">+ ' + esc(m.n) + '</button>'; }).join('') + '<button type="button" class="chip" data-q="">+ Something else</button></div>' +
+      '<div id="ie-items"></div>' +
+      '<div class="ie-step"><span class="ie-n">4</span><h3>Extras and payment</h3></div>' +
+      '<div class="grid3"><label class="f">Delivery fee $<input data-iv="deliveryFee" inputmode="decimal" value="' + esc(o.deliveryFee) + '" placeholder="0.00"></label><label class="f">Rush fee $<input data-iv="rushFee" inputmode="decimal" value="' + esc(o.rushFee) + '" placeholder="0.00"></label><label class="f">Discount $<input data-iv="discount" inputmode="decimal" value="' + esc(o.discount) + '" placeholder="0.00"></label></div>' +
+      '<p class="f" style="margin:12px 0 6px;font-size:.78rem;font-weight:600;color:var(--berry)">How much have they paid?</p>' +
+      '<div class="seg" id="ie-paid"><button type="button" data-p="none">Nothing yet</button><button type="button" data-p="dep">50% deposit</button><button type="button" data-p="full">Paid in full</button><button type="button" data-p="other">Other amount</button></div>' +
+      '<label class="f" id="ie-paid-other" style="margin-top:8px" hidden>Amount paid $<input data-iv="paid" inputmode="decimal" value="' + esc(o.paid) + '" placeholder="0.00"></label>' +
+      '<div class="grid2" style="margin-top:10px"><label class="f">Invoice date<input data-iv="invoiceDate" type="date" value="' + esc(o.invoiceDate) + '"></label><label class="f">Note (optional)<input data-iv="invoiceNote" value="' + esc(o.invoiceNote || '') + '" placeholder="e.g. Happy birthday Kayla!"></label></div>' +
+      '</div>' +
+      '<div class="ie-preview-h no-print"><span>Preview</span><span class="small muted">This is what the customer gets</span></div>' +
+      '<div id="ie-preview"></div>' +
+      '<div class="ie-bar no-print"><div class="ie-total"><small>Total</small><b id="ie-tot"></b></div><button class="b" id="ie-copy">Copy</button>' + '<a class="b b-wa" id="ie-wa" target="_blank" rel="noopener">WhatsApp</a><button class="b b-main" id="ie-pdf">Save PDF</button></div>';
+    function items(){
+      var box = $('#ie-items');
+      box.innerHTML = o.items.length ? o.items.map(function(it, i){ return '<div class="ie-item" data-i="' + i + '"><div class="ie-item-top"><input class="in ie-name" data-ik="name" value="' + esc(it.name) + '" placeholder="Item name"><button class="x" data-del="' + i + '" aria-label="Remove">&times;</button></div>' +
+        '<div class="ie-item-row"><input class="in" data-ik="flavour" value="' + esc(it.flavour) + '" placeholder="Flavour (optional)"><div class="qty"><button type="button" data-qd="-1">&minus;</button><span>' + num(it.qty) + '</span><button type="button" data-qd="1">+</button></div><label class="ie-price">$<input data-ik="price" inputmode="decimal" value="' + esc(it.price) + '" placeholder="0.00"></label></div></div>'; }).join('')
+        : '<p class="empty" style="padding:16px">No items yet. Search the menu or tap a quick button above.</p>';
+      $$('[data-ik]', box).forEach(function(el){ el.addEventListener('input', function(){ var it = o.items[+el.closest('[data-i]').getAttribute('data-i')], k = el.getAttribute('data-ik'); it[k] = el.value; if (k === 'name') { var m = menuFind(el.value); it.menuId = m ? m.id : ''; } save(); preview(); }); });
+      $$('[data-qd]', box).forEach(function(b){ b.addEventListener('click', function(){ var it = o.items[+b.closest('[data-i]').getAttribute('data-i')]; it.qty = Math.max(1, num(it.qty) + +b.getAttribute('data-qd')); save(); items(); preview(); }); });
+      $$('[data-del]', box).forEach(function(b){ b.addEventListener('click', function(){ o.items.splice(+b.getAttribute('data-del'), 1); save(); items(); preview(); }); });
+    }
+    function addItem(m){ o.items.push(m ? { name: m.n, menuId: m.id, flavour: '', qty: 1, price: m.p } : { name: '', menuId: '', flavour: '', qty: 1, price: '' }); save(); items(); preview();
+      var last = $$('#ie-items .ie-item').pop(); if (last) { last.classList.add('new'); if (!m) last.querySelector('.ie-name').focus(); } }
+    function paidSeg(){ var p = num(o.paid), t = total(o), d = depositDue(o), k = !p ? 'none' : (t && Math.abs(p - t) < .01) ? 'full' : Math.abs(p - d) < .01 ? 'dep' : 'other';
+      $$('#ie-paid button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-p') === k); }); $('#ie-paid-other').hidden = k !== 'other' && !paidSeg.other; }
+    function preview(){ $('#ie-preview').innerHTML = invoiceHTML(o); $('#ie-tot').textContent = money(total(o)); var a = $('#ie-wa'); a.href = waLink(o.phone, invoiceText(o)); a.classList.toggle('disabled', !o.phone); paidSeg(); }
+    $$('[data-iv]', v).forEach(function(el){ el.addEventListener('input', function(){ o[el.getAttribute('data-iv')] = el.value; save(); preview(); }); });
+    $$('#ie-method button').forEach(function(b){ b.addEventListener('click', function(){ o.method = b.getAttribute('data-m'); $$('#ie-method button').forEach(function(x){ x.classList.toggle('on', x === b); }); $('#ie-parish').hidden = o.method !== 'Delivery'; save(); preview(); }); });
+    $$('#ie-paid button').forEach(function(b){ b.addEventListener('click', function(){ var k = b.getAttribute('data-p'); paidSeg.other = k === 'other';
+      if (k === 'none') o.paid = ''; else if (k === 'dep') o.paid = depositDue(o); else if (k === 'full') o.paid = total(o);
+      if (k !== 'other') $('[data-iv=paid]').value = o.paid; save(); preview(); if (k === 'other') { $$('#ie-paid button').forEach(function(x){ x.classList.toggle('on', x === b); }); $('#ie-paid-other').hidden = false; $('[data-iv=paid]').focus(); } }); });
+    $$('[data-q]', v).forEach(function(b){ b.addEventListener('click', function(){ var id = b.getAttribute('data-q'); addItem(id ? MENU.filter(function(m){ return m.id === id; })[0] : null); }); });
+    function fromSearch(){ var q = $('#ie-search').value.trim(); if (!q) return; var m = menuFind(q); if (m) addItem(m); else { addItem(null); var it = o.items[o.items.length - 1]; it.name = q; save(); items(); preview(); } $('#ie-search').value = ''; }
+    $('#ie-addbtn').addEventListener('click', fromSearch);
+    $('#ie-search').addEventListener('keydown', function(e){ if (e.key === 'Enter') { e.preventDefault(); fromSearch(); } });
+    $('#ie-search').addEventListener('change', function(){ if (menuFind($('#ie-search').value) && MENU.some(function(m){ return m.n === $('#ie-search').value; })) fromSearch(); });
+    $('#ie-back').addEventListener('click', function(){ go(o.invoiceOnly ? 'invoices' : 'detail', o.invoiceOnly ? null : o.id); });
+    $('#ie-pdf').addEventListener('click', function(){ var t = document.title; document.title = 'Invoice ' + o.invoiceNo + (o.name ? ' - ' + o.name : ''); window.print(); setTimeout(function(){ document.title = t; }, 500); });
+    $('#ie-copy').addEventListener('click', function(){ copy(invoiceText(o)); });
+    $('#ie-wa').addEventListener('click', function(e){ if (!o.phone) { e.preventDefault(); toast('Add their WhatsApp number first'); $('[data-iv=phone]').focus(); } });
+    items(); preview();
   }
 
   /* ---------- recipes & costs ---------- */
